@@ -1,0 +1,2259 @@
+<!-- 자동 생성 파일: tools/build-gas.js 로 만든다. 직접 고치지 말 것 -->
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무분장 분석·편성 도구</title>
+<script>
+// 업무분장 기준 데이터. 편집기(editor.html)에서 열어 고치고 저장한다.
+window.TASK_DATA = {
+  "meta": {
+    "title": "2027학년도 업무분장 편성을 위한 업무 곤란도 조사",
+    "source": "2026 업무분장(변경).hwp (2026.2.6.)",
+    "updated": "2026-12-01"
+  },
+  "survey": {
+    "endpoint": "https://script.google.com/macros/s/AKfycbzpJxflz5rinDMMqnQyUhtV_A3rLJ4cE85gEuKtV_-q8tv-Nazcb5_DwIQv4ZQDrw/exec",
+    "intro": "2026학년도에 운영한 업무의 곤란도를 조사합니다. 조사 결과는 2027학년도 업무분장 편성을 위한 기초 데이터로 활용됩니다. 응답은 익명으로 처리하며, 본인이 맡았던 업무인지도 묻지 않습니다.",
+    "nameNotice": "이름은 중복 제출을 막고, 중간에 저장한 응답을 다시 불러오는 데에만 사용합니다. 이름은 원래대로 되돌릴 수 없는 값으로 암호화되어 저장되며, 이름 자체는 어디에도 기록되지 않습니다. 설문 결과(점수와 의견)에는 이름이 절대 반영되지 않습니다.",
+    "pinNote": "다른 사람이 내 이름으로 응답을 열어 보지 못하도록 숫자 4자리 비밀번호를 정해 주세요. 이어서 하거나 제출한 응답을 고칠 때 필요합니다.",
+    "pinLostNote": "비밀번호를 잊었다면 업무분장 담당자에게 초기화를 요청하세요. 초기화한 뒤 같은 이름과 새 비밀번호로 들어오면 저장한 응답을 그대로 이어서 할 수 있습니다.",
+    "submitIntro": "입력한 내용을 확인해 주세요. 고칠 업무는 [수정]을 눌러 바꾼 뒤 다시 이 단계로 오면 됩니다. 이미 제출했더라도 다시 제출하면 이전 응답을 대신합니다.",
+    "majorIntro": "학교 운영에 미치는 영향과 부담이 큰 주요 업무입니다. 업무마다 4개 항목을 평가해 주세요.",
+    "otherIntro": "주요 업무 외의 업무입니다. 업무마다 종합 곤란도 한 항목만 평가해 주세요.",
+    "scaleLabels": [
+      "매우 낮음",
+      "낮음",
+      "보통",
+      "높음",
+      "매우 높음"
+    ],
+    "commentEnabled": true,
+    "commentLabel": "이 업무에 대한 의견 (선택)",
+    "commentPlaceholder": "어려운 점, 업무를 나누거나 합치는 방법, 개선 아이디어 등을 자유롭게 적어 주세요. 이름이나 본인을 알 수 있는 내용은 적지 마세요.",
+    "commentMaxLength": 500,
+    "closingMessage": "응답해 주셔서 감사합니다. 결과는 업무분장 협의 자료로만 사용합니다."
+  },
+  "rules": [
+    "모든 업무는 파편화하여 곤란도를 측정한다.",
+    "성격이 같은 파편은 측정 단위로 묶는다. 상위 분류(A1, A2, B1 …)가 다르면 묶지 않는다.",
+    "다른 담당자의 업무를 돕는 '지원' 업무는 파편 목록에서 제외한다.",
+    "2027 배정 때 측정 단위를 쪼갤 수 있다. 쪼개면 단위 곤란도를 파편 수로 똑같이 나눈다.",
+    "한 파편이 여러 배정 묶음에 속할 수 있지만 실제 배정과 곤란도 합산은 한 번만 한다.",
+    "2027 배정 시 교사의 교과는 고려하지 않는다.",
+    "설문은 익명이며 본인 담당 업무 여부도 묻지 않는다."
+  ],
+  "majorRules": [
+    "연중 계속되거나 처리량이 많다.",
+    "회계·채용·개인정보처럼 감사나 민원 위험이 있다.",
+    "NEIS 등 전문 지식이 필요하다.",
+    "학교 전체 일정이나 다른 교사의 업무에 직접 영향을 준다."
+  ],
+  "criteria": [
+    {
+      "id": "c1",
+      "name": "업무량(시간)",
+      "desc": "1년간 드는 총 시간과 반복 빈도",
+      "weight": 0.35,
+      "scope": "major"
+    },
+    {
+      "id": "c2",
+      "name": "난이도(전문성)",
+      "desc": "규정·NEIS 등 알아야 하는 정도, 처음 맡아도 할 수 있는지",
+      "weight": 0.2,
+      "scope": "major"
+    },
+    {
+      "id": "c3",
+      "name": "책임·민원 부담",
+      "desc": "실수했을 때 파장, 외부(학부모·타교·교육청) 대응, 감사 위험",
+      "weight": 0.3,
+      "scope": "major"
+    },
+    {
+      "id": "c4",
+      "name": "시기 집중도",
+      "desc": "업무가 몰리는 시기를 모두 고르세요. 학기 중 고른 시기 수가 점수(최대 5점)가 되고, 방학은 점수와 따로 '방학 중 근무'로 기록되어 가산점 검토에 쓰입니다.",
+      "weight": 0.15,
+      "scope": "major",
+      "type": "periods",
+      "periods": [
+        {
+          "id": "p1",
+          "name": "1학기 초",
+          "kind": "semester"
+        },
+        {
+          "id": "p2",
+          "name": "1학기 중",
+          "kind": "semester"
+        },
+        {
+          "id": "p3",
+          "name": "1학기 말",
+          "kind": "semester"
+        },
+        {
+          "id": "p4",
+          "name": "여름방학",
+          "kind": "vacation"
+        },
+        {
+          "id": "p5",
+          "name": "2학기 초",
+          "kind": "semester"
+        },
+        {
+          "id": "p6",
+          "name": "2학기 중",
+          "kind": "semester"
+        },
+        {
+          "id": "p7",
+          "name": "2학기 말",
+          "kind": "semester"
+        },
+        {
+          "id": "p8",
+          "name": "겨울방학",
+          "kind": "vacation"
+        }
+      ],
+      "noneLabel": "특별히 몰리는 시기 없음"
+    },
+    {
+      "id": "c0",
+      "name": "종합 곤란도",
+      "desc": "이 업무의 전반적인 어려움",
+      "weight": 1,
+      "scope": "other"
+    }
+  ],
+  "excluded": [
+    {
+      "dept": "교무기획부",
+      "role": "부장",
+      "tasks": "교무기획부 기획 / 교육계획서 수립 / 학칙 및 제규정 관리 / 인사자문위원회 및 교무위원회 운영 / 학교행사 및 회의 실시 / 교원 성과 관리(다면평가·성과급) / 교원 정원관리 / 교직원 훈·포상 / 학교자체평가 / 교권보호 / 타 부서 소관 외 업무",
+      "surveyNote": "부장 업무는 곤란도를 측정하지 않습니다."
+    },
+    {
+      "dept": "교육과정부",
+      "role": "부장",
+      "tasks": "교육과정부 기획 / 교육과정 편성 / 교육과정 담당자 협의회 주관 / 강좌 개설 및 시간표 작성 / 교육과정위원회 운영 / NEIS 수업 과목·수강 학생 편성 / 신설 과목 개발 및 적용 / 소관 업무 총괄",
+      "surveyNote": "부장 업무는 곤란도를 측정하지 않습니다."
+    },
+    {
+      "dept": "온라인공동교육과정부",
+      "role": "부장",
+      "tasks": "2027 신설 부서. 역할 미정.",
+      "surveyNote": "2027학년도에 새로 생기는 부서로, 부장의 역할은 아직 정해지지 않아 곤란도를 측정하지 않습니다."
+    }
+  ],
+  "groups": [
+    {
+      "code": "A1",
+      "dept": "교무기획부",
+      "role": "교무·학생"
+    },
+    {
+      "code": "A2",
+      "dept": "교무기획부",
+      "role": "강사"
+    },
+    {
+      "code": "A3",
+      "dept": "교무기획부",
+      "role": "일과"
+    },
+    {
+      "code": "B1",
+      "dept": "교육과정부",
+      "role": "홍보·교과서"
+    },
+    {
+      "code": "B2",
+      "dept": "교육과정부",
+      "role": "공동교육과정Ⅰ"
+    },
+    {
+      "code": "B3",
+      "dept": "교육과정부",
+      "role": "공동교육과정Ⅱ"
+    },
+    {
+      "code": "C0",
+      "dept": "교육연구정보부(2027 폐지)",
+      "role": "부장"
+    },
+    {
+      "code": "C1",
+      "dept": "교육연구정보부(2027 폐지)",
+      "role": "평가"
+    },
+    {
+      "code": "C2",
+      "dept": "교육연구정보부(2027 폐지)",
+      "role": "정보"
+    }
+  ],
+  "fragments": [
+    {
+      "id": "A1-01",
+      "group": "A1",
+      "name": "교육계획서 작성",
+      "origin": "1. 교육계획서 및 학교요람 작성",
+      "note": ""
+    },
+    {
+      "id": "A1-02",
+      "group": "A1",
+      "name": "학교요람 작성",
+      "origin": "1. 교육계획서 및 학교요람 작성",
+      "note": ""
+    },
+    {
+      "id": "A1-03",
+      "group": "A1",
+      "name": "학생생활기록부 운영·연수·관리",
+      "origin": "2. 학생생활기록부 운영·관리",
+      "note": ""
+    },
+    {
+      "id": "A1-06",
+      "group": "A1",
+      "name": "각종 교무자료 작성 및 준비",
+      "origin": "4. 각종 교무자료 작성 및 준비",
+      "note": ""
+    },
+    {
+      "id": "A1-07",
+      "group": "A1",
+      "name": "교육통계",
+      "origin": "5. 교육통계",
+      "note": ""
+    },
+    {
+      "id": "A1-08",
+      "group": "A1",
+      "name": "학생생활 업무",
+      "origin": "6. 학생생활·안전 업무",
+      "note": ""
+    },
+    {
+      "id": "A1-09",
+      "group": "A1",
+      "name": "학생안전 업무",
+      "origin": "6. 학생생활·안전 업무",
+      "note": ""
+    },
+    {
+      "id": "A1-10",
+      "group": "A1",
+      "name": "보건",
+      "origin": "7. 보건",
+      "note": ""
+    },
+    {
+      "id": "A2-01",
+      "group": "A2",
+      "name": "기간제 교사 채용",
+      "origin": "1. 기간제 및 강사 채용 업무",
+      "note": ""
+    },
+    {
+      "id": "A2-02",
+      "group": "A2",
+      "name": "강사 채용",
+      "origin": "1. 기간제 및 강사 채용 업무",
+      "note": ""
+    },
+    {
+      "id": "A2-03",
+      "group": "A2",
+      "name": "강사 관리",
+      "origin": "2. 강사 관리",
+      "note": ""
+    },
+    {
+      "id": "A2-04",
+      "group": "A2",
+      "name": "강사 연수",
+      "origin": "3. 강사 연수",
+      "note": ""
+    },
+    {
+      "id": "A2-05",
+      "group": "A2",
+      "name": "강사 수당 지급",
+      "origin": "4. 강사 수당지급",
+      "note": "B2-07(공동교육과정 강사 수당)과 범위 겹침 확인"
+    },
+    {
+      "id": "A2-06",
+      "group": "A2",
+      "name": "NEIS 시스템 전반 관리",
+      "origin": "5. NEIS 시스템 전반 관리",
+      "note": ""
+    },
+    {
+      "id": "A2-07",
+      "group": "A2",
+      "name": "교강사 NEIS 등록 및 관리",
+      "origin": "6. 교강사 NEIS 등록 및 관리",
+      "note": ""
+    },
+    {
+      "id": "A2-08",
+      "group": "A2",
+      "name": "의무연수 관리",
+      "origin": "7. 각종 연수 관리(의무, 자율연수)",
+      "note": ""
+    },
+    {
+      "id": "A2-09",
+      "group": "A2",
+      "name": "자율연수 관리",
+      "origin": "7. 각종 연수 관리(의무, 자율연수)",
+      "note": ""
+    },
+    {
+      "id": "A3-01",
+      "group": "A3",
+      "name": "학기별 수업계획 작성",
+      "origin": "1. 학기별 수업계획 작성",
+      "note": ""
+    },
+    {
+      "id": "A3-02",
+      "group": "A3",
+      "name": "NEIS 기초시간표 편성",
+      "origin": "2. NEIS 기초, 전체시간표 편성",
+      "note": ""
+    },
+    {
+      "id": "A3-03",
+      "group": "A3",
+      "name": "NEIS 전체시간표 편성",
+      "origin": "2. NEIS 기초, 전체시간표 편성",
+      "note": ""
+    },
+    {
+      "id": "A3-04",
+      "group": "A3",
+      "name": "일과 진행",
+      "origin": "3. 일과 진행 및 결·보강 조치",
+      "note": ""
+    },
+    {
+      "id": "A3-05",
+      "group": "A3",
+      "name": "결·보강 조치",
+      "origin": "3. 일과 진행 및 결·보강 조치",
+      "note": ""
+    },
+    {
+      "id": "A3-06",
+      "group": "A3",
+      "name": "수업 일수·시수 통계 및 확보",
+      "origin": "4. 수업 일수·시수 통계 및 확보",
+      "note": ""
+    },
+    {
+      "id": "A3-07",
+      "group": "A3",
+      "name": "참여학교 일정표(학사일정·행사) 관리 및 안내",
+      "origin": "5. 참여학교 일정표(학사일정, 학교 행사 등) 관리 및 안내",
+      "note": ""
+    },
+    {
+      "id": "A3-08",
+      "group": "A3",
+      "name": "학교 일지 작성",
+      "origin": "6. 학교 일지, 학교현황 작성",
+      "note": ""
+    },
+    {
+      "id": "A3-09",
+      "group": "A3",
+      "name": "학교현황 작성",
+      "origin": "6. 학교 일지, 학교현황 작성",
+      "note": ""
+    },
+    {
+      "id": "A3-10",
+      "group": "A3",
+      "name": "월간 계획 수립",
+      "origin": "7. 월간 계획 수립",
+      "note": ""
+    },
+    {
+      "id": "A3-11",
+      "group": "A3",
+      "name": "관리교사·협력교사 관리",
+      "origin": "8. 관리교사·협력교사 관리",
+      "note": ""
+    },
+    {
+      "id": "A3-12",
+      "group": "A3",
+      "name": "독서 교육",
+      "origin": "9. 독서·인성 교육",
+      "note": ""
+    },
+    {
+      "id": "A3-13",
+      "group": "A3",
+      "name": "인성 교육",
+      "origin": "9. 독서·인성 교육",
+      "note": ""
+    },
+    {
+      "id": "B1-01",
+      "group": "B1",
+      "name": "학교행사 주관",
+      "origin": "1. 학교행사 주관",
+      "note": ""
+    },
+    {
+      "id": "B1-02",
+      "group": "B1",
+      "name": "홍보 기획·운영",
+      "origin": "2. 홍보, 교육과정 설명회, 수업나눔 기획 및 운영 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-03",
+      "group": "B1",
+      "name": "교육과정 설명회 기획·운영",
+      "origin": "2. 홍보, 교육과정 설명회, 수업나눔 기획 및 운영 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-04",
+      "group": "B1",
+      "name": "수업나눔 기획·운영",
+      "origin": "2. 홍보, 교육과정 설명회, 수업나눔 기획 및 운영 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-05",
+      "group": "B1",
+      "name": "대학 연계 교육과정 운영",
+      "origin": "3. 대학 연계 교육과정 운영",
+      "note": ""
+    },
+    {
+      "id": "B1-06",
+      "group": "B1",
+      "name": "과목 개발",
+      "origin": "4. 과목 개발 및 과목 안내서 제작",
+      "note": ""
+    },
+    {
+      "id": "B1-07",
+      "group": "B1",
+      "name": "과목 안내서 제작",
+      "origin": "4. 과목 개발 및 과목 안내서 제작",
+      "note": ""
+    },
+    {
+      "id": "B1-08",
+      "group": "B1",
+      "name": "홈페이지 관리",
+      "origin": "5. 홈페이지, 홍보채널, 전광판 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-09",
+      "group": "B1",
+      "name": "홍보채널 관리",
+      "origin": "5. 홈페이지, 홍보채널, 전광판 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-10",
+      "group": "B1",
+      "name": "전광판 관리",
+      "origin": "5. 홈페이지, 홍보채널, 전광판 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-11",
+      "group": "B1",
+      "name": "교과서 관련 업무",
+      "origin": "6. 교과서 관련 업무",
+      "note": ""
+    },
+    {
+      "id": "B2-01",
+      "group": "B2",
+      "name": "과목 개설 및 교사 수요조사·개설 과목 확정",
+      "origin": "1-1) 과목 개설 및 교사 수요조사 - 개설 과목 확정",
+      "note": ""
+    },
+    {
+      "id": "B2-02",
+      "group": "B2",
+      "name": "학생 모집",
+      "origin": "1-2) 학생 모집 및 NEIS 편제 등록",
+      "note": ""
+    },
+    {
+      "id": "B2-03",
+      "group": "B2",
+      "name": "NEIS 편제 등록",
+      "origin": "1-2) 학생 모집 및 NEIS 편제 등록",
+      "note": ""
+    },
+    {
+      "id": "B2-04",
+      "group": "B2",
+      "name": "타교 수강생 관리",
+      "origin": "1-3) 타교 수강생 관리 등 수강포기자 관리",
+      "note": ""
+    },
+    {
+      "id": "B2-05",
+      "group": "B2",
+      "name": "수강포기자 관리",
+      "origin": "1-3) 타교 수강생 관리 등 수강포기자 관리",
+      "note": ""
+    },
+    {
+      "id": "B2-06",
+      "group": "B2",
+      "name": "공동교육과정 강사 관리",
+      "origin": "1-4) 강사 관리 및 수당 관련 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B2-07",
+      "group": "B2",
+      "name": "공동교육과정 강사 수당",
+      "origin": "1-4) 강사 관리 및 수당 관련 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B2-08",
+      "group": "B2",
+      "name": "여름학기 공동교육과정 업무 전반",
+      "origin": "2. 여름학기 공동교육과정 업무 전반",
+      "note": ""
+    },
+    {
+      "id": "B3-01",
+      "group": "B3",
+      "name": "수업계획서 취합",
+      "origin": "1-1) 수업계획서 취합, 수강신청 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B3-02",
+      "group": "B3",
+      "name": "수강신청",
+      "origin": "1-1) 수업계획서 취합, 수강신청 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B3-03",
+      "group": "B3",
+      "name": "공동교육과정 교과서 구입",
+      "origin": "1-2) 교과서 및 재료구입 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B3-04",
+      "group": "B3",
+      "name": "공동교육과정 재료 구입",
+      "origin": "1-2) 교과서 및 재료구입 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B3-05",
+      "group": "B3",
+      "name": "학생 출결관리",
+      "origin": "1-3) 학생출결관리 및 이수확인",
+      "note": ""
+    },
+    {
+      "id": "B3-06",
+      "group": "B3",
+      "name": "이수확인",
+      "origin": "1-3) 학생출결관리 및 이수확인",
+      "note": ""
+    },
+    {
+      "id": "B3-07",
+      "group": "B3",
+      "name": "생활기록부 자료 전송 관리",
+      "origin": "1-4) 자료 전송 관리 - 생활기록부",
+      "note": ""
+    },
+    {
+      "id": "B3-08",
+      "group": "B3",
+      "name": "겨울학기 공동교육과정 업무 전반",
+      "origin": "2. 겨울학기 공동교육과정 업무 전반",
+      "note": ""
+    },
+    {
+      "id": "C0-04",
+      "group": "C0",
+      "name": "학습공동체(교과개발·융합수업) 운영",
+      "origin": "5. 학습공동체(교과개발, 융합수업 등) 운영",
+      "note": ""
+    },
+    {
+      "id": "C0-05",
+      "group": "C0",
+      "name": "정보공시",
+      "origin": "6. 정보공시",
+      "note": ""
+    },
+    {
+      "id": "C1-01",
+      "group": "C1",
+      "name": "평가 계획 수립 (공동교육과정 포함)",
+      "origin": "1-1) 평가 계획 수립",
+      "note": ""
+    },
+    {
+      "id": "C1-02",
+      "group": "C1",
+      "name": "평가 실시·관리·운영",
+      "origin": "1-2) 평가 실시·관리·운영",
+      "note": ""
+    },
+    {
+      "id": "C1-03",
+      "group": "C1",
+      "name": "성적 결과 검토",
+      "origin": "1-3) 성적 결과 검토",
+      "note": ""
+    },
+    {
+      "id": "C1-04",
+      "group": "C1",
+      "name": "최소성취수준 관련 업무",
+      "origin": "2. 최소성취수준 관련 업무",
+      "note": ""
+    },
+    {
+      "id": "C1-05",
+      "group": "C1",
+      "name": "선행학습 관련 업무",
+      "origin": "3. 선행학습 관련 업무",
+      "note": ""
+    },
+    {
+      "id": "C1-06",
+      "group": "C1",
+      "name": "장학",
+      "origin": "4. 장학",
+      "note": ""
+    },
+    {
+      "id": "C2-01",
+      "group": "C2",
+      "name": "개인정보 보호 및 관리",
+      "origin": "1. 개인정보 보호 및 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-02",
+      "group": "C2",
+      "name": "사이버보안",
+      "origin": "2. 사이버보안, 정보윤리, 네트워크 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-03",
+      "group": "C2",
+      "name": "정보윤리",
+      "origin": "2. 사이버보안, 정보윤리, 네트워크 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-04",
+      "group": "C2",
+      "name": "네트워크 관리",
+      "origin": "2. 사이버보안, 정보윤리, 네트워크 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-05",
+      "group": "C2",
+      "name": "소프트웨어(SW) 구매 및 관리",
+      "origin": "3. 소프트웨어(SW), 기자재, 물품 시설 구매 및 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-06",
+      "group": "C2",
+      "name": "기자재 구매 및 관리",
+      "origin": "3. 소프트웨어(SW), 기자재, 물품 시설 구매 및 관리",
+      "note": "C2-08(방송·기자재)과 겹침 확인"
+    },
+    {
+      "id": "C2-07",
+      "group": "C2",
+      "name": "물품·시설 구매 및 관리",
+      "origin": "3. 소프트웨어(SW), 기자재, 물품 시설 구매 및 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-08",
+      "group": "C2",
+      "name": "방송·기자재 관리 및 운영",
+      "origin": "4. 방송·기자재 관리 및 운영",
+      "note": ""
+    },
+    {
+      "id": "C2-12",
+      "group": "C2",
+      "name": "온라인 수업시스템 관리 및 지원(다채움, ZOOM)",
+      "origin": "7. 온라인 수업시스템 관리 및 지원(다채움, ZOOM)",
+      "note": ""
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "group": "A1",
+      "name": "교육계획서·학교요람 작성",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A1-01",
+        "A1-02"
+      ]
+    },
+    {
+      "id": "U02",
+      "group": "A1",
+      "name": "학생생활기록부 운영·연수·관리",
+      "major": true,
+      "reason": "1, 2, 3",
+      "fragments": [
+        "A1-03"
+      ]
+    },
+    {
+      "id": "U04",
+      "group": "A1",
+      "name": "각종 교무자료 작성",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A1-06"
+      ]
+    },
+    {
+      "id": "U05",
+      "group": "A1",
+      "name": "교육통계",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A1-07"
+      ]
+    },
+    {
+      "id": "U06",
+      "group": "A1",
+      "name": "학생생활·안전·보건",
+      "major": false,
+      "reason": "1, 2",
+      "fragments": [
+        "A1-08",
+        "A1-09",
+        "A1-10"
+      ]
+    },
+    {
+      "id": "U07",
+      "group": "A2",
+      "name": "강사채용·관리·수당",
+      "major": true,
+      "reason": "2, 4",
+      "fragments": [
+        "A2-01",
+        "A2-02",
+        "A2-03",
+        "A2-04",
+        "A2-05"
+      ]
+    },
+    {
+      "id": "U09",
+      "group": "A2",
+      "name": "NEIS 시스템 관리·교강사 NEIS 등록",
+      "major": true,
+      "reason": "3, 4",
+      "fragments": [
+        "A2-06",
+        "A2-07"
+      ]
+    },
+    {
+      "id": "U10",
+      "group": "A2",
+      "name": "의무·자율연수 관리",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A2-08",
+        "A2-09"
+      ]
+    },
+    {
+      "id": "U12",
+      "group": "A3",
+      "name": "일과·시간표",
+      "major": true,
+      "reason": "3, 4",
+      "fragments": [
+        "A3-01",
+        "A3-02",
+        "A3-03",
+        "A3-04",
+        "A3-05",
+        "A3-06",
+        "A3-07"
+      ]
+    },
+    {
+      "id": "U15",
+      "group": "A3",
+      "name": "학교일지·학교현황 작성·월간 계획",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A3-08",
+        "A3-09",
+        "A3-10"
+      ]
+    },
+    {
+      "id": "U16",
+      "group": "A3",
+      "name": "관리교사관리",
+      "major": true,
+      "reason": "",
+      "fragments": [
+        "A3-11"
+      ]
+    },
+    {
+      "id": "U17",
+      "group": "A3",
+      "name": "독서·인성 교육",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A3-12",
+        "A3-13"
+      ]
+    },
+    {
+      "id": "U18",
+      "group": "B1",
+      "name": "학교행사 주관·수업나눔",
+      "major": false,
+      "reason": "2, 4",
+      "fragments": [
+        "B1-01",
+        "B1-04"
+      ]
+    },
+    {
+      "id": "U19",
+      "group": "B1",
+      "name": "홍보·교육과정 설명회",
+      "major": true,
+      "reason": "1, 2",
+      "fragments": [
+        "B1-02",
+        "B1-03"
+      ]
+    },
+    {
+      "id": "U20",
+      "group": "B1",
+      "name": "대학 연계·과목 개발·과목 안내서",
+      "major": true,
+      "reason": "1, 4",
+      "fragments": [
+        "B1-05",
+        "B1-06",
+        "B1-07"
+      ]
+    },
+    {
+      "id": "U21",
+      "group": "B1",
+      "name": "홈페이지·홍보채널·전광판 관리",
+      "major": true,
+      "reason": "",
+      "fragments": [
+        "B1-08",
+        "B1-09",
+        "B1-10"
+      ]
+    },
+    {
+      "id": "U22",
+      "group": "B1",
+      "name": "교과서 관련 업무",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "B1-11"
+      ]
+    },
+    {
+      "id": "U24",
+      "group": "B2",
+      "name": "공동 교육과정Ⅰ",
+      "major": true,
+      "reason": "2, 4",
+      "fragments": [
+        "B2-01",
+        "B2-02",
+        "B2-03",
+        "B2-04",
+        "B2-05",
+        "B2-06",
+        "B2-07",
+        "B2-08"
+      ]
+    },
+    {
+      "id": "U29",
+      "group": "B3",
+      "name": "공동교육과정 Ⅱ",
+      "major": true,
+      "reason": "1, 4",
+      "fragments": [
+        "B3-01",
+        "B3-02",
+        "B3-03",
+        "B3-04",
+        "B3-05",
+        "B3-06",
+        "B3-07",
+        "B3-08"
+      ]
+    },
+    {
+      "id": "U33",
+      "group": "C0",
+      "name": "학습공동체 운영",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "C0-04"
+      ]
+    },
+    {
+      "id": "U34",
+      "group": "C0",
+      "name": "정보공시",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "C0-05"
+      ]
+    },
+    {
+      "id": "U35",
+      "group": "C1",
+      "name": "평가 계획·실시·성적 검토, 최소성취수준·선행학습",
+      "major": true,
+      "reason": "1, 2, 4",
+      "fragments": [
+        "C1-01",
+        "C1-02",
+        "C1-03",
+        "C1-04",
+        "C1-05"
+      ]
+    },
+    {
+      "id": "U37",
+      "group": "C1",
+      "name": "장학",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "C1-06"
+      ]
+    },
+    {
+      "id": "U38",
+      "group": "C2",
+      "name": "개인정보·사이버보안·정보윤리·네트워크",
+      "major": true,
+      "reason": "2, 3",
+      "fragments": [
+        "C2-01",
+        "C2-02",
+        "C2-03",
+        "C2-04"
+      ]
+    },
+    {
+      "id": "U39",
+      "group": "C2",
+      "name": "SW·기자재·물품 구매, 방송·온라인 수업시스템 관리",
+      "major": true,
+      "reason": "1, 2",
+      "fragments": [
+        "C2-05",
+        "C2-06",
+        "C2-07",
+        "C2-08",
+        "C2-12"
+      ]
+    }
+  ],
+  "bundles": [
+    {
+      "id": "K1",
+      "name": "공동교육과정Ⅰ",
+      "fragments": [
+        "B2-01",
+        "B2-02",
+        "B2-03",
+        "B2-04",
+        "B2-05",
+        "B2-06",
+        "B2-07",
+        "B2-08"
+      ]
+    },
+    {
+      "id": "K2",
+      "name": "공동교육과정Ⅱ",
+      "fragments": [
+        "B3-01",
+        "B3-02",
+        "B3-03",
+        "B3-04",
+        "B3-05",
+        "B3-06",
+        "B3-07",
+        "B3-08"
+      ]
+    },
+    {
+      "id": "K3",
+      "name": "강사 운영",
+      "fragments": [
+        "A2-01",
+        "A2-02",
+        "A2-03",
+        "A2-04",
+        "A2-05",
+        "B2-06",
+        "B2-07"
+      ]
+    },
+    {
+      "id": "K4",
+      "name": "시간표·수강 편성",
+      "fragments": [
+        "A3-02",
+        "A3-03"
+      ]
+    },
+    {
+      "id": "K5",
+      "name": "평가",
+      "fragments": [
+        "C1-01",
+        "C1-02",
+        "C1-03"
+      ]
+    },
+    {
+      "id": "K6",
+      "name": "홍보",
+      "fragments": [
+        "B1-02",
+        "B1-03",
+        "B1-04",
+        "B1-08",
+        "B1-09",
+        "B1-10"
+      ]
+    },
+    {
+      "id": "K7",
+      "name": "학교행사",
+      "fragments": [
+        "B1-01"
+      ]
+    }
+  ]
+};
+
+</script>
+<style>
+:root{
+  --bg:#f1f3f6; --panel:#fff; --ink:#0f172a; --muted:#526075; --line:#cfd6e0; --soft:#e5e9f0; --hover:#f6f8fb;
+  --accent:#2a78d6; --accent-soft:#e3eefb;
+  --d1:#2a78d6; --d1s:#e3eefb; --d2:#eb6834; --d2s:#fdebe2; --d3:#1baf7a; --d3s:#ddf5ec; --d0:#64748b;
+  --hi:#c83b3b; --hi-s:#fbe4e4; --mid:#d18a00; --mid-s:#fdf1d6; --lo:#7c8ba1; --lo-s:#eef1f5;
+  --ok:#15803d; --ok-s:#dcfce7; --warn:#a15c00; --warn-s:#fef3c7; --err:#b91c1c; --err-s:#fee2e2;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",system-ui,sans-serif;word-break:keep-all}
+button,input,select,textarea{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:20;background:var(--panel);box-shadow:0 1px 0 var(--line)}
+.bar{max-width:1360px;margin:0 auto;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+h1{font-size:17px;margin:0}
+.src{font-size:12.5px;color:var(--muted)}
+.sp{flex:1}
+nav{max-width:1360px;margin:0 auto;padding:0 16px;display:flex;gap:2px;overflow-x:auto}
+nav button{border:0;background:none;padding:9px 14px;border-bottom:3px solid transparent;cursor:pointer;color:var(--muted);white-space:nowrap;font-weight:700}
+nav button.on{color:var(--ink);border-bottom-color:var(--accent)}
+nav button:disabled{opacity:.4;cursor:default}
+main{max-width:1360px;margin:0 auto;padding:16px}
+.card{background:var(--panel);border:1px solid var(--soft);border-radius:12px;padding:16px;margin-bottom:14px}
+.card h2{font-size:17px;margin:0 0 10px}
+.card h3{font-size:15px;margin:16px 0 8px}
+.muted{color:var(--muted);font-size:13.5px}
+.small{font-size:12.5px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 14px;cursor:pointer;font-weight:700}
+.btn:hover{border-color:#94a3b8}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.sm{padding:3px 10px;font-size:13px}
+.btn.danger{color:var(--err)}
+.btn:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+input[type=text],input[type=password],input[type=number],select,textarea{border:1px solid var(--line);border-radius:8px;padding:6px 9px;background:#fff}
+input[type=number]{width:76px}
+.notice{border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:14px}
+.notice.info{background:var(--accent-soft);color:#173f73}
+.notice.warn{background:var(--warn-s);color:#6b3d00}
+.notice.err{background:var(--err-s);color:var(--err);font-weight:700}
+.notice.ok{background:var(--ok-s);color:#14532d}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
+.stat{background:var(--panel);border:1px solid var(--soft);border-radius:12px;padding:12px 14px}
+.stat b{display:block;font-size:24px;line-height:1.2;font-variant-numeric:tabular-nums}
+.stat span{font-size:13px;color:var(--muted)}
+table{width:100%;border-collapse:collapse}
+th{font-size:12.5px;color:var(--muted);font-weight:700;text-align:left;padding:6px 8px;border-bottom:2px solid var(--soft);white-space:nowrap}
+td{padding:6px 8px;border-bottom:1px solid var(--soft);vertical-align:middle}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-block;font-size:11.5px;font-weight:700;border-radius:99px;padding:1px 8px;white-space:nowrap;line-height:1.6}
+.tag.major{background:var(--accent-soft);color:#1d5fae}
+.tag.other{background:var(--soft);color:var(--muted)}
+.tag.hi{background:var(--hi-s);color:var(--hi)} .tag.mid{background:var(--mid-s);color:#8a5a00} .tag.lo{background:var(--lo-s);color:#4b5a70}
+.tag.warn{background:var(--warn-s);color:var(--warn)} .tag.ok{background:var(--ok-s);color:var(--ok)} .tag.err{background:var(--err-s);color:var(--err)}
+.ico{font-family:"Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif;font-style:normal}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;vertical-align:1px}
+
+/* 로그인 */
+.login{max-width:440px;margin:24px auto}
+.login label{display:block;font-weight:700;font-size:14px;margin:10px 0 4px}
+.login input[type=text],.login input[type=password]{width:100%}
+.login .msg{min-height:22px;font-size:14px;margin-top:8px}
+
+/* 결과 분석 하위 탭 */
+.seg{display:inline-flex;background:var(--soft);border-radius:10px;padding:3px;gap:2px;margin-bottom:14px}
+.seg button{border:0;background:none;border-radius:8px;padding:7px 16px;font-weight:700;color:var(--muted);cursor:pointer}
+.seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--muted);margin-bottom:12px}
+.legend span{white-space:nowrap}
+
+/* 부서별 세로 3열 */
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.col{background:var(--panel);border:1px solid var(--soft);border-radius:12px;overflow:hidden}
+.col-h{padding:12px 14px;border-top:6px solid var(--c);background:linear-gradient(var(--cs),var(--cs))}
+.col-h h3{margin:0;font-size:16px;color:var(--ink)}
+.col-h .sub{font-size:12.5px;color:var(--muted);margin-top:2px}
+.col-b{padding:10px;display:flex;flex-direction:column;gap:8px}
+.ucard{border:1px solid var(--soft);border-left:5px solid var(--tc);border-radius:10px;padding:9px 11px;cursor:pointer;background:#fff;text-align:left;width:100%}
+.ucard:hover{background:var(--hover);border-color:#b8c2d0;border-left-color:var(--tc)}
+.ucard .t{display:flex;gap:8px;align-items:flex-start}
+.ucard .nm{flex:1;font-weight:700;font-size:14px;line-height:1.35}
+.ucard .sc{font-size:20px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;color:var(--tc)}
+.ucard .mini{position:relative;height:6px;background:var(--soft);border-radius:3px;margin:7px 0 5px}
+.ucard .mini i{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--tc)}
+.ucard .mini b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+.ucard .ft{display:flex;flex-wrap:wrap;gap:4px;align-items:center;font-size:12px;color:var(--muted)}
+
+/* 곤란도 순위 */
+.rank{width:100%}
+.rank td{padding:7px 8px}
+.rank tr.click{cursor:pointer}
+.rank tr.click:hover td{background:var(--hover)}
+.rank .no{width:34px;color:var(--muted);font-weight:700;text-align:right}
+.rank .bars{min-width:240px;width:38%}
+.cibar{position:relative;height:22px}
+.cibar .bg{position:absolute;left:0;right:0;top:9px;height:4px;background:var(--soft);border-radius:2px}
+.cibar .fill{position:absolute;left:0;top:5px;height:12px;border-radius:3px;opacity:.9}
+.cibar .ci{position:absolute;top:10px;height:2px;background:var(--ink)}
+.cibar .ci:before,.cibar .ci:after{content:"";position:absolute;top:-4px;width:2px;height:10px;background:var(--ink)}
+.cibar .ci:before{left:0} .cibar .ci:after{right:0}
+.cibar .avg{position:absolute;top:0;bottom:0;border-left:2px dashed #334155}
+.cmpbar{position:sticky;bottom:12px;z-index:15;display:flex;gap:10px;align-items:center;background:#0f172a;color:#fff;border-radius:12px;padding:10px 14px;box-shadow:0 6px 20px rgba(0,0,0,.25);margin-top:10px}
+.cmpbar .btn{border-color:#fff}
+
+/* 특징별 */
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.fcard{background:#fff;border:1px solid var(--soft);border-radius:12px;padding:12px 14px}
+.fcard h3{margin:0;font-size:16px;display:flex;gap:6px;align-items:center}
+.fcard .def{font-size:12.5px;color:var(--muted);margin:2px 0 8px}
+.flist{display:flex;flex-direction:column;gap:4px}
+.fitem{display:flex;gap:8px;align-items:center;border:0;background:var(--hover);border-radius:8px;padding:5px 9px;cursor:pointer;text-align:left;width:100%}
+.fitem:hover{background:var(--soft)}
+.fitem .nm{flex:1;font-size:13.5px}
+.fitem b{font-variant-numeric:tabular-nums}
+.matrix th.v{writing-mode:vertical-rl;white-space:nowrap;text-align:left;padding:6px 2px;font-size:12px}
+.matrix td.m{text-align:center;font-size:15px;padding:4px 2px}
+.matrix tr.click{cursor:pointer} .matrix tr.click:hover td{background:var(--hover)}
+
+/* 팝업 */
+.ov{position:fixed;inset:0;background:rgba(15,23,42,.5);z-index:50;display:flex;align-items:flex-start;justify-content:center;padding:28px 12px;overflow:auto}
+.modal{background:#fff;border-radius:14px;max-width:980px;width:100%;padding:20px 22px;position:relative;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+.modal h2{margin:0 36px 6px 0;font-size:20px}
+.modal .x{position:absolute;right:14px;top:12px;border:0;background:var(--soft);border-radius:50%;width:32px;height:32px;font-size:18px;cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin:12px 0}
+.tile{border:1px solid var(--soft);border-radius:10px;padding:8px 11px}
+.tile b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
+.tile span{font-size:12px;color:var(--muted)}
+.say{background:var(--hover);border-left:4px solid var(--accent);border-radius:6px;padding:9px 12px;font-size:14px;margin:8px 0}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{font-size:12px;background:var(--soft);border-radius:6px;padding:1px 7px}
+.cm{background:#fffbeb;border-radius:8px;padding:6px 10px;margin-bottom:6px;font-size:14px}
+svg text{font-family:inherit}
+
+/* 2027 편성 */
+.plan-top{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.pcol .col-b{gap:10px}
+.pool{border:2px dashed var(--line);border-radius:10px;padding:8px;min-height:44px;background:#fafbfc}
+.pool.over,.person.over{outline:3px solid var(--accent);outline-offset:1px}
+.pool h4,.person h4{margin:0 0 6px;font-size:13px;color:var(--muted)}
+.person{border:1px solid var(--soft);border-radius:10px;padding:8px 9px;background:#fff}
+.person.head{background:linear-gradient(var(--cs),var(--cs))}
+.person .ph{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.person .ph input[type=text]{flex:1;min-width:0;padding:3px 7px;font-weight:700}
+.person .ph input[type=number]{width:54px;padding:3px 5px}
+.load{position:relative;height:10px;background:var(--soft);border-radius:5px;margin:2px 0 7px}
+.load i{position:absolute;left:0;top:0;bottom:0;border-radius:5px}
+.load b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+.load .band{position:absolute;top:0;bottom:0;background:rgba(21,128,61,.18)}
+.items{display:flex;flex-direction:column;gap:4px;min-height:24px}
+.it{display:flex;gap:6px;align-items:center;border:1px solid var(--soft);border-left:4px solid var(--tc);border-radius:7px;padding:3px 7px;background:#fff;cursor:grab;font-size:13px;user-select:none}
+.it:hover{border-color:#b8c2d0;border-left-color:var(--tc)}
+.it .nm{flex:1;line-height:1.3}
+.it .pt{font-variant-numeric:tabular-nums;font-weight:700;color:var(--muted)}
+.it.drag{opacity:.4}
+.menu{position:absolute;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:6px;min-width:230px;max-width:300px}
+.menu .mh{font-size:12.5px;color:var(--muted);padding:4px 8px}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 9px;border-radius:6px;cursor:pointer;font-size:14px}
+.menu button:hover{background:var(--hover)}
+.menu hr{border:0;border-top:1px solid var(--soft);margin:4px 0}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.plan{border:2px solid var(--soft);border-radius:12px;padding:12px;background:#fff}
+.plan.rec{border-color:var(--accent)}
+.plan h3{margin:0 0 4px;font-size:16px}
+.plan .why{font-size:12.5px;color:var(--muted);min-height:38px}
+.plan table td{padding:3px 4px;font-size:13px}
+.pbars{margin:8px 0}
+.pbars div{display:grid;grid-template-columns:70px 1fr 38px;gap:6px;align-items:center;font-size:12px;margin-bottom:2px}
+.pbars .lb{position:relative;height:9px;background:var(--soft);border-radius:4px}
+.pbars .lb i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}
+details.set summary{cursor:pointer;font-weight:700}
+.out-dept{margin-bottom:18px}
+.out-dept h3{border-left:6px solid var(--c);padding-left:8px}
+.print-only{display:none}
+@media (max-width:980px){ .cols,.plans,.g2{grid-template-columns:1fr} }
+@media print{
+  header,nav,.no-print,.btn{display:none !important}
+  body{background:#fff} main{padding:0} .card{border:0;padding:0} .print-only{display:block}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar"><h1>업무분장 분석·편성 도구</h1><span class="src" id="src"></span><span class="sp"></span><span id="who" class="small"></span></div>
+  <nav id="tabs"></nav>
+</header>
+<main id="main"></main>
+<div id="layer"></div>
+<input type="file" id="planFile" accept=".json" hidden>
+<input type="file" id="resFile" accept=".json" hidden>
+
+<script>
+'use strict';
+/* =========================================================
+   기본 설정
+   ========================================================= */
+const D = window.TASK_DATA;
+const ENDPOINT = (D.survey || {}).endpoint || '';
+const inGas = !!(window.google && window.google.script && window.google.script.run);
+const DEPT26 = ['교무기획부', '교육과정부', '교육연구정보부'];          // 2026 부서(결과 분석용)
+const DEPTS = ['교무기획부', '교육과정부', '온라인공동교육과정부'];       // 2027 부서(편성용)
+const DCOL = ['var(--d1)', 'var(--d2)', 'var(--d3)'], DSOFT = ['var(--d1s)', 'var(--d2s)', 'var(--d3s)'];
+const STAFF_TOTAL = 11;
+// 2027 업무의 기본 부서(2026 분류 기준). 고정 배치(FIXED)가 아닌 것은 편성 화면에서 옮길 수 있다
+const DEFAULT_DEPT = {A1:'교무기획부', A2:'교무기획부', A3:'교무기획부', B1:'교육과정부', B2:'온라인공동교육과정부', B3:'온라인공동교육과정부', C0:'교육과정부', C1:'교육과정부', C2:'교무기획부'};
+// 반드시 이 부서에 두는 업무(협의 결정). 키는 data/tasks.js의 업무 단위 ID
+const FIXED = {U24:'온라인공동교육과정부', U29:'온라인공동교육과정부', U07:'교무기획부', U02:'교무기획부', U12:'교무기획부', U19:'교육과정부', U20:'교육과정부'};
+const EVAL_UNIT = 'U35';   // 평가: 교육과정 영역 / 온라인공동교육과정 영역으로 나눠 배정
+const BONUS = [
+  {k:'vac', name:'방학 근무', pts:0.15}, {k:'acc', name:'예산·회계', pts:0.2}, {k:'law', name:'법정·감사', pts:0.2},
+  {k:'ext', name:'외부 대응', pts:0.1}, {k:'new', name:'신설 첫해', pts:0.2}
+];
+const TABS = [['load','결과 불러오기'],['people','제출 현황'],['analysis','결과 분석'],['plan','2027 편성'],['output','분장표 출력']];
+const PLAN_KEY = 'duty-admin-plan-v2', RES_KEY = 'duty-admin-results-v1', TOKEN_KEY = 'duty-admin-token';
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const r2 = n => Math.round(n * 100) / 100;
+const fmt = (n, d = 2) => n == null || n === '' || isNaN(n) ? '-' : (+n).toFixed(d);
+const store = {
+  get(k, s = localStorage){ try { return JSON.parse(s.getItem(k) || 'null'); } catch { return null; } },
+  set(k, v, s = localStorage){ try { s.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k){ try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch {} }
+};
+const frag = id => D.fragments.find(f => f.id === id);
+const units = D.units.filter(u => u.fragments.length);
+const unitById = id => units.find(u => u.id === id);
+const groupOf = code => (D.groups || []).find(g => g.code === code) || {};
+const dept26 = u => { const d = String(groupOf(u.group).dept || ''); return DEPT26.find(x => d.startsWith(x)) || DEPT26[String(u.group)[0] === 'A' ? 0 : String(u.group)[0] === 'B' ? 1 : 2]; };
+const dIdx = d => Math.max(0, DEPTS.indexOf(d) >= 0 ? DEPTS.indexOf(d) : DEPT26.indexOf(d));
+
+/* =========================================================
+   통계 함수
+   ========================================================= */
+function lgamma(x){
+  const c = [76.180091729471, -86.505320329417, 24.01409824083091, -1.231739572450155, 0.001208650973866179, -0.000005395239384953];
+  let y = x, t = x + 5.5; t -= (x + 0.5) * Math.log(t);
+  let s = 1.00000000019; for (const k of c) s += k / ++y;
+  return -t + Math.log(2.506628274631 * s / x);
+}
+function betacf(a, b, x){
+  const qab = a + b, qap = a + 1, qam = a - 1;
+  let c = 1, d = 1 - qab * x / qap;
+  if (Math.abs(d) < 1e-30) d = 1e-30; d = 1 / d; let h = d;
+  for (let m = 1; m <= 200; m++){
+    const m2 = 2 * m; let aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+    d = 1 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30; c = 1 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30; d = 1 / d; h *= d * c;
+    aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+    d = 1 + aa * d; if (Math.abs(d) < 1e-30) d = 1e-30; c = 1 + aa / c; if (Math.abs(c) < 1e-30) c = 1e-30; d = 1 / d;
+    const del = d * c; h *= del; if (Math.abs(del - 1) < 3e-12) break;
+  }
+  return h;
+}
+function ibeta(x, a, b){   // 정규화 불완전 베타 함수
+  if (x <= 0) return 0; if (x >= 1) return 1;
+  const bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+  return x < (a + 1) / (a + b + 2) ? bt * betacf(a, b, x) / a : 1 - bt * betacf(b, a, 1 - x) / b;
+}
+const tTwoSidedP = (t, df) => ibeta(df / (df + t * t), df / 2, 0.5);           // t분포 양측 p값
+function tCrit(df, alpha = 0.05){                                               // 양측 임계값
+  if (!(df > 0)) return NaN;
+  let lo = 0, hi = 200;
+  for (let i = 0; i < 80; i++){ const m = (lo + hi) / 2; if (tTwoSidedP(m, df) > alpha) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+function quantile(sorted, p){
+  if (!sorted.length) return NaN;
+  const h = (sorted.length - 1) * p, l = Math.floor(h);
+  return sorted[l] + (h - l) * ((sorted[Math.min(l + 1, sorted.length - 1)]) - sorted[l]);
+}
+/** 기술 통계: 평균·표준편차·평균의 95% 신뢰구간(t분포)·사분위 */
+function describe(xs){
+  const a = (xs || []).map(Number).filter(v => !isNaN(v)), n = a.length;
+  if (!n) return {n:0};
+  const s = [...a].sort((x, y) => x - y), mean = a.reduce((x, y) => x + y, 0) / n;
+  const sd = n > 1 ? Math.sqrt(a.reduce((x, y) => x + (y - mean) ** 2, 0) / (n - 1)) : 0;
+  const se = sd / Math.sqrt(n), tc = n > 1 ? tCrit(n - 1) : NaN;
+  return {n, mean, sd, se, lo: n > 1 ? mean - tc * se : NaN, hi: n > 1 ? mean + tc * se : NaN,
+    min: s[0], max: s[n - 1], q1: quantile(s, .25), med: quantile(s, .5), q3: quantile(s, .75), sorted: s};
+}
+/** 두 업무 평균 차이: Welch t검정(등분산 가정 없음)과 효과 크기(Cohen d) */
+function welch(a, b){
+  const A = describe(a), B = describe(b);
+  if (A.n < 2 || B.n < 2) return null;
+  const va = A.sd ** 2 / A.n, vb = B.sd ** 2 / B.n, se = Math.sqrt(va + vb);
+  if (!se) return {t:0, df:A.n + B.n - 2, p:1, diff:A.mean - B.mean, d:0};
+  const t = (A.mean - B.mean) / se, df = (va + vb) ** 2 / (va * va / (A.n - 1) + vb * vb / (B.n - 1));
+  const sp = Math.sqrt(((A.n - 1) * A.sd ** 2 + (B.n - 1) * B.sd ** 2) / (A.n + B.n - 2));
+  return {t, df, p: tTwoSidedP(Math.abs(t), df), diff: A.mean - B.mean, d: sp ? (A.mean - B.mean) / sp : 0};
+}
+const effWord = d => { const x = Math.abs(d); return x < .2 ? '아주 작음' : x < .5 ? '작음' : x < .8 ? '중간' : '큼'; };
+const pText = p => p < .001 ? 'p < 0.001' : 'p = ' + p.toFixed(3);
+
+/* =========================================================
+   상태
+   ========================================================= */
+let R = store.get(RES_KEY);
+let AUTH = store.get(TOKEN_KEY) || store.get(TOKEN_KEY, sessionStorage);   // {token, id, expires}
+let hasAccount = null;     // 서버에 관리자 계정이 있는지(null = 아직 모름)
+let tab = R ? 'analysis' : 'load', aSec = 'dept', loginMode = 'login';
+let rankFilter = 'all';
+const cmp = new Set();
+let modal = null;          // {type:'unit', id} | {type:'cmp'}
+let menu = null;           // 편성 화면 업무 메뉴 {key, x, y}
+
+function defaultStaff(){
+  const s = [], seat = (dept, head, n) => s.push({id: 's' + s.length + Math.random().toString(36).slice(2, 6), dept, head, name: '', hours: 0, n});
+  DEPTS.forEach((d, i) => { seat(d, true, 0); for (let k = 1; k <= [3, 3, 2][i]; k++) seat(d, false, k); });
+  return s;
+}
+const P = Object.assign({
+  staff: defaultStaff(), assign: {}, manual: {}, deptOf: {}, split: {}, bonus: {},
+  bonusPts: Object.fromEntries(BONUS.map(b => [b.k, b.pts])), bonusCap: 0.5, headLoad: 0, hoursCoef: 0, evalShare: 50, keepManual: true
+}, store.get(PLAN_KEY) || {});
+const savePlan = () => store.set(PLAN_KEY, P);
+
+/* =========================================================
+   결과 해석
+   ========================================================= */
+function resultOf(uid){
+  if (!R) return null;
+  const h = R.summary.head, row = R.summary.rows.find(x => x[0] === uid);
+  if (!row) return null;
+  const get = name => { const i = h.indexOf(name); return i < 0 ? null : row[i]; };
+  const crit = {};
+  (R.criteria || []).forEach(c => { const v = get(c.name + ' 평균'); if (v !== '' && v != null) crit[c.id] = +v; });
+  const vac = get('방학 근무 응답률'), sc = get('곤란도 점수(절사평균)');
+  const st = describe((R.raw || {})[uid]);
+  return { n: +get('응답자 수') || 0, score: sc === '' || sc == null ? null : +sc, mean: +get('단순 평균'), sd: +get('표준편차'),
+    crit, vacRate: vac ? parseFloat(vac) : null, comments: +get('의견 수') || 0, st };
+}
+let CACHE = null;   // 결과가 바뀔 때만 다시 계산
+function analysis(){
+  if (CACHE && CACHE.R === R) return CACHE;
+  const list = units.map(u => ({u, r: resultOf(u.id)})).filter(x => x.r && x.r.score != null);
+  const avg = list.length ? list.reduce((a, x) => a + x.r.score, 0) / list.length : 3;
+  list.sort((a, b) => b.r.score - a.r.score);
+  const rank = {}; list.forEach((x, i) => rank[x.u.id] = i + 1);
+  CACHE = {R, list, avg, rank, n: list.length};
+  return CACHE;
+}
+const tierOf = s => s == null ? null : s >= 3.5 ? 'hi' : s >= 2.75 ? 'mid' : 'lo';
+const TIER = {hi:{name:'고강도', col:'var(--hi)'}, mid:{name:'중강도', col:'var(--mid)'}, lo:{name:'저강도', col:'var(--lo)'}};
+const tierCol = s => s == null ? 'var(--line)' : TIER[tierOf(s)].col;
+// 업무 특징: 주요 업무는 항목 평균으로, 모든 업무는 곤란도·의견 분포로 판단
+const FEATS = [
+  {k:'hi',    ico:'🔥', name:'고강도',        def:'곤란도 3.5점 이상(1~5점 중 "높음"에 가까움)',     test:(u, r) => r.score >= 3.5},
+  {k:'above', ico:'▲',  name:'평균보다 확실히 높음', def:'평균의 95% 신뢰구간 전체가 전체 업무 평균보다 위', test:(u, r, A) => r.st.n > 1 && r.st.lo > A.avg},
+  {k:'load',  ico:'⏱️', name:'업무량 많음',    def:'업무량(시간) 평균 3.5점 이상 · 주요 업무만', test:(u, r) => r.crit.c1 >= 3.5},
+  {k:'exp',   ico:'🎓', name:'전문성 필요',    def:'난이도(전문성) 평균 3.5점 이상 · 주요 업무만', test:(u, r) => r.crit.c2 >= 3.5},
+  {k:'resp',  ico:'📞', name:'책임·민원 부담', def:'책임·민원 부담 평균 3.5점 이상 · 주요 업무만', test:(u, r) => r.crit.c3 >= 3.5},
+  {k:'peak',  ico:'📅', name:'시기 집중',      def:'시기 집중도 평균 3.0점 이상(학기 중 바쁜 시기가 3곳 이상) · 주요 업무만', test:(u, r) => r.crit.c4 >= 3},
+  {k:'vac',   ico:'🏖️', name:'방학 근무',      def:'응답자 절반 이상이 방학 중 근무가 있다고 답함', test:(u, r) => r.vacRate >= 50},
+  {k:'split', ico:'⚖️', name:'의견 엇갈림',    def:'표준편차 1.0 이상 · 사람마다 느끼는 부담이 크게 다름(협의 필요)', test:(u, r) => r.sd >= 1},
+  {k:'easy',  ico:'🌿', name:'여유 업무',      def:'곤란도 2.75점 미만 · 다른 업무와 묶어 배정하기 좋음', test:(u, r) => r.score < 2.75}
+];
+function featsOf(uid){
+  const r = resultOf(uid), u = unitById(uid), A = analysis();
+  return r && r.score != null ? FEATS.filter(f => f.test(u, r, A)) : [];
+}
+const featIcons = (uid, max = 9) => featsOf(uid).filter(f => f.k !== 'easy').slice(0, max).map(f => `<span class="ico" title="${esc(f.name)}">${f.ico}</span>`).join('');
+
+/* =========================================================
+   서버 연결
+   ========================================================= */
+async function api(body){
+  if (inGas) return new Promise((res, rej) => window.google.script.run
+    .withSuccessHandler(res).withFailureHandler(e => rej(new Error((e && e.message) || '서버 오류'))).surveyApi(JSON.stringify(body)));
+  if (!ENDPOINT) throw new Error('설문 서버 주소가 없습니다(data/tasks.js).');
+  const res = await fetch(ENDPOINT, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(body)});
+  return res.json();
+}
+function setAuth(a, remember){
+  store.del(TOKEN_KEY); AUTH = a;
+  if (a) store.set(TOKEN_KEY, a, remember ? localStorage : sessionStorage);
+}
+async function checkStatus(){
+  try { const o = await api({action:'adminStatus'}); hasAccount = !!o.hasAccount; if (!hasAccount) loginMode = 'setup'; }
+  catch { hasAccount = null; }
+  if (tab === 'load') render();
+}
+async function loadResults(quiet){
+  const msg = document.getElementById('loadMsg');
+  if (msg && !quiet) msg.textContent = '결과를 불러오는 중…';
+  try {
+    const out = await api({action:'admin', token: AUTH && AUTH.token});
+    if (!out.ok) throw new Error(out.error || '불러오지 못했습니다.');
+    R = out; CACHE = null; store.set(RES_KEY, R);
+    if (!quiet) tab = 'analysis';
+    render();
+  } catch (e) {
+    if (/로그인/.test(e.message)) { setAuth(null); tab = 'load'; render(); }
+    else if (msg) msg.textContent = e.message || '불러오지 못했습니다. 인터넷 연결을 확인해 주세요.';
+  }
+}
+async function doLogin(){
+  const id = val('lgId'), pw = val('lgPw'), keep = document.getElementById('lgKeep').checked, msg = document.getElementById('lgMsg');
+  if (!id || !pw) { msg.textContent = '아이디와 비밀번호를 넣어 주세요.'; return; }
+  msg.style.color = 'var(--muted)'; msg.textContent = '확인 중…';
+  try {
+    const o = await api({action:'adminLogin', id, pw});
+    if (!o.ok) throw new Error(o.error);
+    setAuth({token:o.token, id:o.id, expires:o.expires}, keep);
+    await loadResults(false);
+  } catch (e) { msg.style.color = 'var(--err)'; msg.textContent = e.message || '로그인하지 못했습니다.'; }
+}
+async function doSetup(){
+  const key = val('suKey'), id = val('suId'), pw = document.getElementById('suPw').value, pw2 = document.getElementById('suPw2').value;
+  const msg = document.getElementById('lgMsg'); msg.style.color = 'var(--err)';
+  if (!key) { msg.textContent = '관리자 키를 넣어 주세요.'; return; }
+  if (!/^[A-Za-z0-9._-]{3,30}$/.test(id)) { msg.textContent = '아이디는 영문·숫자·._- 로 3~30자로 정해 주세요.'; return; }
+  if (pw.length < 8) { msg.textContent = '비밀번호는 8자 이상으로 정해 주세요.'; return; }
+  if (pw !== pw2) { msg.textContent = '비밀번호 확인이 다릅니다.'; return; }
+  msg.style.color = 'var(--muted)'; msg.textContent = '만드는 중…';
+  try {
+    const o = await api({action:'adminSetup', key, id, pw});
+    if (!o.ok) throw new Error(o.error);
+    hasAccount = true; setAuth({token:o.token, id:o.id, expires:o.expires}, document.getElementById('lgKeep').checked);
+    await loadResults(false);
+  } catch (e) { msg.style.color = 'var(--err)'; msg.textContent = e.message || '만들지 못했습니다.'; }
+}
+async function doLogout(){
+  const t = AUTH && AUTH.token; setAuth(null); tab = 'load'; render();
+  if (t) try { await api({action:'adminLogout', token: t}); } catch {}
+}
+function val(id){ return (document.getElementById(id)?.value || '').trim(); }
+
+/* =========================================================
+   그래프(SVG)
+   ========================================================= */
+/** 1~5점 축 위의 상자 수염 그림 + 응답 점 + 전체 평균선 */
+function boxSvg(rows, opt = {}){
+  const W = opt.compact ? 420 : 640, L = opt.label ? 150 : 14, Rr = 16, rowH = opt.compact ? 70 : 46, top = 8, H = top + rows.length * rowH + 26;
+  const x = v => L + (v - 1) / 4 * (W - L - Rr);
+  let g = '';
+  for (let v = 1; v <= 5; v++) g += `<line x1="${x(v)}" x2="${x(v)}" y1="${top}" y2="${H - 22}" stroke="#e5e9f0"/><text x="${x(v)}" y="${H - 6}" font-size="12" text-anchor="middle" fill="#526075">${v}</text>`;
+  if (opt.avg != null) g += `<line x1="${x(opt.avg)}" x2="${x(opt.avg)}" y1="${top}" y2="${H - 22}" stroke="#334155" stroke-dasharray="4 3" stroke-width="1.5"/><text x="${x(opt.avg) + 4}" y="${top + 10}" font-size="11" fill="#334155">전체 평균 ${fmt(opt.avg)}</text>`;
+  rows.forEach((r, i) => {
+    const s = describe(r.xs), cy = top + i * rowH + rowH / 2 + 4, col = r.col || 'var(--accent)';
+    if (opt.label) g += `<text x="${L - 8}" y="${cy + 4}" font-size="13" text-anchor="end" fill="#0f172a">${esc(r.label.length > 11 ? r.label.slice(0, 11) + '…' : r.label)}</text>`;
+    if (!s.n) { g += `<text x="${x(3)}" y="${cy + 4}" font-size="12" text-anchor="middle" fill="#526075">응답 없음</text>`; return; }
+    const iqr = s.q3 - s.q1, wl = Math.max(s.min, s.q1 - 1.5 * iqr), wh = Math.min(s.max, s.q3 + 1.5 * iqr);
+    g += `<line x1="${x(wl)}" x2="${x(wh)}" y1="${cy}" y2="${cy}" stroke="#526075"/>`;
+    g += `<line x1="${x(wl)}" x2="${x(wl)}" y1="${cy - 7}" y2="${cy + 7}" stroke="#526075"/><line x1="${x(wh)}" x2="${x(wh)}" y1="${cy - 7}" y2="${cy + 7}" stroke="#526075"/>`;
+    g += `<rect x="${x(s.q1)}" y="${cy - 12}" width="${Math.max(2, x(s.q3) - x(s.q1))}" height="24" rx="3" fill="${col}" fill-opacity=".22" stroke="${col}"/>`;
+    g += `<line x1="${x(s.med)}" x2="${x(s.med)}" y1="${cy - 12}" y2="${cy + 12}" stroke="${col}" stroke-width="3"/>`;
+    // 응답 점(겹치지 않게 위아래로 흩뿌림, 순서는 서버에서 섞여 있음)
+    r.xs.forEach((v, j) => { g += `<circle cx="${x(v)}" cy="${cy - 9 + ((j * 7919) % 19)}" r="2.6" fill="#0f172a" fill-opacity=".35"/>`; });
+    if (s.n > 1) g += `<line x1="${x(Math.max(1, s.lo))}" x2="${x(Math.min(5, s.hi))}" y1="${cy + 17}" y2="${cy + 17}" stroke="${col}" stroke-width="3"/>`;
+    g += `<path d="M${x(s.mean)} ${cy + 12} l5 5 -5 5 -5 -5z" fill="#fff" stroke="#0f172a" stroke-width="1.5"/>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opt.aria || '곤란도 분포')}">${g}</svg>`;
+}
+/** 0.5점 간격 응답 분포 막대 */
+function histSvg(xs, col){
+  const W = 320, H = 150, bins = Array(8).fill(0);
+  xs.forEach(v => bins[Math.min(7, Math.max(0, Math.floor((v - 1) / 0.5)))]++);
+  const mx = Math.max(1, ...bins), bw = (W - 20) / 8;
+  let g = '';
+  bins.forEach((c, i) => {
+    const h = c / mx * (H - 44);
+    g += `<rect x="${10 + i * bw + 2}" y="${H - 22 - h}" width="${bw - 4}" height="${h}" rx="3" fill="${col}" fill-opacity="${.35 + .65 * (i / 7)}"/>`;
+    if (c) g += `<text x="${10 + i * bw + bw / 2}" y="${H - 26 - h}" font-size="11" text-anchor="middle" fill="#0f172a">${c}</text>`;
+  });
+  for (let v = 1; v <= 5; v++) g += `<text x="${10 + (v - 1) * 2 * bw}" y="${H - 6}" font-size="11" text-anchor="middle" fill="#526075">${v}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="응답 분포">${g}</svg>`;
+}
+/** 항목별 평균 막대(신뢰구간 포함). series = [{label, col, crit:{id:평균}, raw:{id:[]}}] */
+function critSvg(crits, series){
+  const W = 640, L = 130, Rr = 56, bh = series.length > 1 ? 12 : 16, gap = 4, rowH = series.length * (bh + gap) + 14, H = crits.length * rowH + 24;
+  const x = v => L + (v - 1) / 4 * (W - L - Rr);
+  let g = '';
+  for (let v = 1; v <= 5; v++) g += `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${H - 20}" stroke="#e5e9f0"/><text x="${x(v)}" y="${H - 5}" font-size="11" text-anchor="middle" fill="#526075">${v}</text>`;
+  crits.forEach((c, i) => {
+    const y0 = i * rowH + 6;
+    g += `<text x="${L - 8}" y="${y0 + (series.length * (bh + gap)) / 2 + 4}" font-size="13" text-anchor="end" fill="#0f172a">${esc(c.name.replace(/\(.*\)/, ''))}</text>`;
+    series.forEach((s, j) => {
+      const v = s.crit[c.id], y = y0 + j * (bh + gap);
+      if (v == null || isNaN(v)) return;
+      g += `<rect x="${x(1)}" y="${y}" width="${Math.max(1, x(v) - x(1))}" height="${bh}" rx="3" fill="${s.col}" fill-opacity=".85"/>`;
+      const st = describe((s.raw || {})[c.id]);
+      if (st.n > 1) g += `<line x1="${x(Math.max(1, st.lo))}" x2="${x(Math.min(5, st.hi))}" y1="${y + bh / 2}" y2="${y + bh / 2}" stroke="#0f172a" stroke-width="1.5"/>`;
+      g += `<text x="${W - 4}" y="${y + bh - 2}" font-size="12" font-weight="700" text-anchor="end" fill="${s.col}">${fmt(v)}</text>`;
+    });
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="항목별 평균">${g}</svg>`;
+}
+/** 바쁜 시기: 응답자 중 그 시기를 고른 비율 */
+function periodSvg(per, n, pc){
+  const W = 640, H = 170, ps = pc.periods, bw = (W - 20) / ps.length;
+  let g = '';
+  ps.forEach((p, i) => {
+    const pct = n ? (per[p.name] || 0) / n : 0, h = pct * (H - 60), vac = p.kind === 'vacation';
+    g += `<rect x="${10 + i * bw + 6}" y="${H - 38 - h}" width="${bw - 12}" height="${Math.max(1, h)}" rx="4" fill="${vac ? 'var(--d2)' : 'var(--d1)'}" fill-opacity=".85"/>`;
+    g += `<text x="${10 + i * bw + bw / 2}" y="${H - 42 - h}" font-size="12" font-weight="700" text-anchor="middle" fill="#0f172a">${Math.round(pct * 100)}%</text>`;
+    g += `<text x="${10 + i * bw + bw / 2}" y="${H - 20}" font-size="12" text-anchor="middle" fill="#0f172a">${esc(p.name)}</text>`;
+    if (vac) g += `<text x="${10 + i * bw + bw / 2}" y="${H - 5}" font-size="11" text-anchor="middle" fill="var(--d2)">방학</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="바쁜 시기">${g}</svg>`;
+}
+/** 순위 표의 막대(점수) + 95% 신뢰구간 + 전체 평균선 */
+function ciBar(r, avg){
+  const p = v => Math.max(0, Math.min(100, (v - 1) / 4 * 100));
+  const s = r.st;
+  return `<div class="cibar"><span class="bg"></span><span class="fill" style="width:${p(r.score)}%;background:${tierCol(r.score)}"></span>
+    ${s.n > 1 ? `<span class="ci" style="left:${p(s.lo)}%;width:${Math.max(0.5, p(s.hi) - p(s.lo))}%" title="평균의 95% 신뢰구간 ${fmt(s.lo)}~${fmt(s.hi)}"></span>` : ''}
+    <span class="avg" style="left:${p(avg)}%" title="전체 업무 평균 ${fmt(avg)}"></span></div>`;
+}
+
+/* =========================================================
+   화면
+   ========================================================= */
+function render(){
+  const loggedIn = !!(AUTH && AUTH.token);
+  document.getElementById('src').textContent = R ? `결과: ${R.demo ? '예시 데이터' : R.file ? '파일' : '설문 서버'} · ${new Date(R.generatedAt).toLocaleString('ko-KR')} · 제출 ${R.summary.submissions}명` : '결과를 아직 불러오지 않았습니다';
+  document.getElementById('who').innerHTML = loggedIn ? `${esc(AUTH.id)} 로그인 중 <button type="button" class="btn sm" data-act="refresh">결과 새로 고침</button> <button type="button" class="btn sm" data-act="logout">로그아웃</button>` : '';
+  document.getElementById('tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-tab="${k}" ${k !== 'load' && !R ? 'disabled' : ''}>${l}</button>`).join('');
+  const v = {load:viewLoad, people:viewPeople, analysis:viewAnalysis, plan:viewPlan, output:viewOutput}[tab];
+  const y = window.scrollY;
+  document.getElementById('main').innerHTML = v();
+  window.scrollTo(0, y);
+  renderLayer();
+}
+function renderLayer(){
+  const el = document.getElementById('layer');
+  let h = '';
+  if (modal && R) h += `<div class="ov" data-close="1"><div class="modal" role="dialog" aria-modal="true"><button type="button" class="x" data-act="close" aria-label="닫기">×</button>${modal.type === 'unit' ? unitDetail(modal.id) : compareView()}</div></div>`;
+  if (menu) h += itemMenu();
+  el.innerHTML = h;
+  document.body.style.overflow = modal ? 'hidden' : '';
+}
+
+/* ---------- 결과 불러오기(로그인) ---------- */
+function viewLoad(){
+  const loggedIn = !!(AUTH && AUTH.token);
+  const offline = `<div class="card"><h2>로그인 없이 쓰기</h2>
+      <div class="row"><button type="button" class="btn" data-act="open-res">결과 파일 열기(.json)</button>
+      ${R ? '<button type="button" class="btn" data-act="save-res">지금 결과를 파일로 저장</button>' : ''}
+      <button type="button" class="btn" data-act="demo">예시 데이터로 연습</button></div>
+      <p class="muted">예시 데이터는 무작위로 만든 가상 결과입니다. 실제 결과를 불러오면 대체됩니다.</p></div>`;
+  if (loggedIn) return `<div class="card"><h2>설문 결과</h2>
+      <div class="notice ok"><b>${esc(AUTH.id)}</b> 계정으로 로그인되어 있습니다. ${AUTH.expires ? `로그인 유지: ${new Date(AUTH.expires).toLocaleDateString('ko-KR')}까지` : ''}</div>
+      <div class="row"><button type="button" class="btn primary" data-act="refresh">최신 결과 불러오기</button><button type="button" class="btn" data-act="logout">로그아웃</button><span id="loadMsg" class="muted"></span></div></div>
+    ${offline}${resetCard()}`;
+  const setup = loginMode === 'setup';
+  return `<div class="card login"><h2>${setup ? '관리자 계정 만들기(처음 한 번)' : '관리자 로그인'}</h2>
+    ${hasAccount === null && !setup ? '<p class="muted">서버에 연결하는 중… 연결되지 않으면 아래 "로그인 없이 쓰기"를 이용하세요.</p>' : ''}
+    ${setup ? `<div class="notice info small">응답 시트 메뉴 <b>곤란도 조사 &gt; 관리자 키 보기</b>의 키로 아이디와 비밀번호를 만듭니다. 이후에는 아이디·비밀번호로만 로그인합니다.</div>
+      <label for="suKey">관리자 키</label><input type="password" id="suKey" autocomplete="off">
+      <label for="suId">아이디(영문·숫자 3~30자)</label><input type="text" id="suId" autocomplete="username">
+      <label for="suPw">비밀번호(8자 이상)</label><input type="password" id="suPw" autocomplete="new-password">
+      <label for="suPw2">비밀번호 확인</label><input type="password" id="suPw2" autocomplete="new-password">`
+    : `<label for="lgId">아이디</label><input type="text" id="lgId" autocomplete="username" value="${esc(store.get('duty-admin-lastid') || '')}">
+      <label for="lgPw">비밀번호</label><input type="password" id="lgPw" autocomplete="current-password">`}
+    <label style="font-weight:400"><input type="checkbox" id="lgKeep" checked> 로그인 유지(30일) · 공용 PC에서는 끄세요</label>
+    <div class="row" style="margin-top:12px"><button type="button" class="btn primary" data-act="${setup ? 'setup' : 'login'}">${setup ? '계정 만들고 시작' : '로그인'}</button>
+      <span class="sp"></span><button type="button" class="btn sm" data-act="mode">${setup ? '이미 계정이 있어요' : '처음 설정 / 계정 다시 만들기'}</button></div>
+    <div class="msg" id="lgMsg"></div>
+    <p class="muted small">비밀번호를 잊었다면 응답 시트 메뉴 <b>곤란도 조사 &gt; 관리자 계정 초기화</b> 후 다시 만드세요. 5번 틀리면 10분 동안 잠깁니다.</p></div>
+    ${offline}`;
+}
+function resetCard(){
+  return `<div class="card"><h2>선생님 비밀번호 초기화</h2>
+    <p class="muted">설문 비밀번호를 잊었거나 5번 틀려 잠긴 선생님의 비밀번호를 초기화합니다. 저장·제출한 응답은 그대로 남습니다.</p>
+    <div class="notice warn small">본인 요청을 확인한 뒤에만 초기화하고, 바로 다시 들어오라고 안내하세요. 그 사이 다른 사람이 그 이름으로 먼저 들어오면 그 사람이 비밀번호를 정하게 됩니다.</div>
+    <div class="row"><input type="text" id="rpName" placeholder="설문에 입력한 이름 그대로" autocomplete="off" maxlength="20" style="min-width:220px">
+      <button type="button" class="btn primary" data-act="reset-pin">초기화</button><span id="rpMsg" class="small"></span></div>
+    <p class="muted small">이름은 서버에 저장되지 않습니다(암호화 값으로만 찾음).</p></div>`;
+}
+async function resetPin(){
+  const name = val('rpName'), msg = document.getElementById('rpMsg');
+  msg.style.color = 'var(--err)';
+  if (!AUTH) { msg.textContent = '먼저 로그인해 주세요.'; return; }
+  if (name.replace(/\s+/g, '').length < 2) { msg.textContent = '이름을 2자 이상 입력해 주세요.'; return; }
+  if (!confirm(`'${name}' 선생님의 비밀번호를 초기화할까요?\n본인 요청을 확인했는지 다시 한번 확인해 주세요.`)) return;
+  msg.style.color = 'var(--muted)'; msg.textContent = '처리 중…';
+  try {
+    const out = await api({action:'resetPin', token: AUTH.token, name});
+    if (!out.ok) throw new Error(out.error || '초기화하지 못했습니다.');
+    msg.style.color = 'var(--ok)'; msg.textContent = out.message; document.getElementById('rpName').value = '';
+  } catch (e) { msg.style.color = 'var(--err)'; msg.textContent = e.message || '초기화하지 못했습니다.'; }
+}
+
+/* ---------- 제출 현황 ---------- */
+function viewPeople(){
+  const s = R.people.status, sub = s.submitted;
+  const dates = Object.keys(R.people.byDate).sort(), max = Math.max(1, ...dates.map(d => R.people.byDate[d]));
+  const W = 640, H = 170, bw = dates.length ? Math.min(60, (W - 20) / dates.length) : 0;
+  const bars = dates.map((d, i) => { const c = R.people.byDate[d], h = c / max * (H - 50);
+    return `<rect x="${10 + i * bw + 4}" y="${H - 24 - h}" width="${bw - 8}" height="${h}" rx="4" fill="var(--accent)"/><text x="${10 + i * bw + bw / 2}" y="${H - 28 - h}" font-size="12" font-weight="700" text-anchor="middle">${c}</text><text x="${10 + i * bw + bw / 2}" y="${H - 8}" font-size="11" text-anchor="middle" fill="#526075">${d.slice(5)}</text>`; }).join('');
+  return `<div class="stats">
+      <div class="stat"><b>${sub}</b><span>제출 완료</span></div>
+      <div class="stat"><b>${s.drafting}</b><span>작성 중(중간 저장)</span></div>
+      <div class="stat"><b>${s.started}</b><span>이름만 입력</span></div>
+    </div>
+    <div class="card"><h2>날짜별 제출</h2>${dates.length ? `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px" role="img" aria-label="날짜별 제출 수">${bars}</svg>` : '<p class="muted">제출 기록이 없습니다.</p>'}
+      <p class="muted">설문은 익명이라 누가 제출했는지는 알 수 없습니다. 이 화면에는 인원 수만 나옵니다.</p></div>
+    ${AUTH ? resetCard() : ''}`;
+}
+
+/* ---------- 결과 분석 ---------- */
+function viewAnalysis(){
+  const A = analysis();
+  const hi = A.list.filter(x => tierOf(x.r.score) === 'hi').length, above = A.list.filter(x => x.r.st.n > 1 && x.r.st.lo > A.avg).length;
+  const split = A.list.filter(x => x.r.sd >= 1).length;
+  const head = `<div class="stats">
+      <div class="stat"><b>${R.summary.submissions}명</b><span>제출 인원</span></div>
+      <div class="stat"><b>${fmt(A.avg)}</b><span>업무 곤란도 평균(1~5점)</span></div>
+      <div class="stat"><b style="color:var(--hi)">${hi}개</b><span>🔥 고강도 업무(3.5점 이상)</span></div>
+      <div class="stat"><b>${above}개</b><span>▲ 평균보다 확실히 높은 업무</span></div>
+      <div class="stat"><b>${split}개</b><span>⚖️ 의견이 엇갈리는 업무</span></div>
+    </div>
+    <div class="seg" role="tablist">${[['dept','부서별'],['rank','곤란도 순위'],['feat','특징별']].map(([k, l]) => `<button type="button" role="tab" class="${aSec === k ? 'on' : ''}" data-sec="${k}">${l}</button>`).join('')}</div>
+    <div class="legend"><span><span class="dot" style="background:var(--hi)"></span>고강도 3.5점 이상</span><span><span class="dot" style="background:var(--mid)"></span>중강도 2.75~3.5</span><span><span class="dot" style="background:var(--lo)"></span>저강도 2.75 미만</span>
+      ${FEATS.filter(f => f.k !== 'easy').map(f => `<span title="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</span>`).join('')}</div>`;
+  return head + (aSec === 'dept' ? secDept(A) : aSec === 'rank' ? secRank(A) : secFeat(A));
+}
+function unitCard(u, A){
+  const r = resultOf(u.id), s = r && r.score;
+  return `<button type="button" class="ucard" data-unit="${u.id}" style="--tc:${tierCol(s)}">
+    <div class="t"><span class="nm">${esc(u.name)}</span><span class="sc">${fmt(s)}</span></div>
+    <div class="mini"><i style="width:${s ? (s - 1) / 4 * 100 : 0}%"></i><b style="left:${(A.avg - 1) / 4 * 100}%"></b></div>
+    <div class="ft"><span class="tag ${u.major ? 'major' : 'other'}">${u.major ? '주요' : '기타'}</span>${s != null ? `<span class="tag ${tierOf(s)}">${TIER[tierOf(s)].name}</span><span>${A.rank[u.id]}위</span>` : '<span>응답 없음</span>'}<span class="sp"></span>${featIcons(u.id)}</div></button>`;
+}
+function secDept(A){
+  return `<p class="muted">2026학년도 부서별로 업무를 나눴습니다. 카드 색은 강도, 막대의 검은 선은 전체 업무 평균입니다. <b>카드를 누르면</b> 그래프와 통계가 나옵니다.</p>
+  <div class="cols">${DEPT26.map((d, i) => {
+    const us = units.filter(u => dept26(u) === d).sort((a, b) => (resultOf(b.id)?.score ?? -1) - (resultOf(a.id)?.score ?? -1));
+    const sc = us.map(u => resultOf(u.id)?.score).filter(v => v != null), avg = sc.length ? sc.reduce((a, b) => a + b, 0) / sc.length : null;
+    return `<div class="col" style="--c:${DCOL[i]};--cs:${DSOFT[i]}"><div class="col-h"><h3>${d}${d === '교육연구정보부' ? ' <span class="small muted">(2027 폐지)</span>' : ''}</h3>
+      <div class="sub">업무 ${us.length}개 · 평균 곤란도 <b>${fmt(avg)}</b> · 🔥 고강도 ${sc.filter(v => v >= 3.5).length}개 · 합계 ${fmt(sc.reduce((a, b) => a + b, 0), 1)}</div></div>
+      <div class="col-b">${us.map(u => unitCard(u, A)).join('')}</div></div>`;
+  }).join('')}</div>`;
+}
+function secRank(A){
+  const all = units.map(u => ({u, r: resultOf(u.id)})).sort((a, b) => (b.r?.score ?? -1) - (a.r?.score ?? -1))
+    .filter(x => rankFilter === 'all' || (rankFilter === 'major') === !!x.u.major);
+  const rows = all.map(({u, r}) => {
+    const s = r?.score, d = dept26(u);
+    return `<tr class="click" data-unit="${u.id}">
+      <td class="no">${s != null ? A.rank[u.id] : '-'}</td>
+      <td><input type="checkbox" data-cmp="${u.id}" ${cmp.has(u.id) ? 'checked' : ''} ${!cmp.has(u.id) && cmp.size >= 3 ? 'disabled' : ''} aria-label="비교에 넣기" title="비교에 넣기(최대 3개)"></td>
+      <td><b>${esc(u.name)}</b><div class="small muted"><span class="dot" style="background:${DCOL[DEPT26.indexOf(d)]}"></span>${d} · ${u.major ? '주요' : '기타'} · 응답 ${r ? r.n : 0}명</div></td>
+      <td class="bars">${r && s != null ? ciBar(r, A.avg) : '<span class="muted small">응답 없음</span>'}</td>
+      <td class="num"><b style="font-size:17px;color:${tierCol(s)}">${fmt(s)}</b></td>
+      <td>${s != null ? `<span class="tag ${tierOf(s)}">${TIER[tierOf(s)].name}</span>` : ''}</td>
+      <td>${featIcons(u.id)}</td></tr>`;
+  }).join('');
+  return `<div class="card"><div class="row" style="margin-bottom:6px"><h2 style="margin:0">곤란도 높은 순</h2><span class="sp"></span>
+      <select data-ui="rankFilter" aria-label="업무 종류"><option value="all" ${rankFilter === 'all' ? 'selected' : ''}>전체 업무</option><option value="major" ${rankFilter === 'major' ? 'selected' : ''}>주요 업무</option><option value="other" ${rankFilter === 'other' ? 'selected' : ''}>기타 업무</option></select></div>
+    <p class="muted">막대 = 곤란도 점수(절사평균), 검은 가로선 = 평균의 95% 신뢰구간, 점선 = 전체 업무 평균(${fmt(A.avg)}). 신뢰구간이 점선보다 완전히 오른쪽이면 "평균보다 확실히 높은" 업무입니다. <b>줄을 누르면 자세히</b>, 왼쪽 칸을 체크하면 2~3개를 비교합니다.</p>
+    <div style="overflow-x:auto"><table class="rank"><tbody>${rows}</tbody></table></div></div>
+    ${cmp.size ? `<div class="cmpbar"><span>비교할 업무 ${cmp.size}개: ${[...cmp].map(id => esc(unitById(id)?.name)).join(', ')}</span><span class="sp"></span>
+      <button type="button" class="btn sm" data-act="cmp-clear" style="background:transparent;color:#fff">비우기</button>
+      <button type="button" class="btn sm primary" data-act="cmp-open" ${cmp.size < 2 ? 'disabled' : ''}>${cmp.size < 2 ? '하나 더 고르세요' : '비교하기'}</button></div>` : ''}`;
+}
+function secFeat(A){
+  const cards = FEATS.map(f => {
+    const us = A.list.filter(x => f.test(x.u, x.r, A));
+    return `<div class="fcard"><h3><span class="ico">${f.ico}</span>${f.name}<span class="sp"></span><span class="tag ${us.length ? 'major' : 'other'}">${us.length}개</span></h3>
+      <div class="def">${esc(f.def)}</div>
+      <div class="flist">${us.length ? us.map(x => `<button type="button" class="fitem" data-unit="${x.u.id}"><span class="dot" style="background:${DCOL[DEPT26.indexOf(dept26(x.u))]}"></span><span class="nm">${esc(x.u.name)}</span><b style="color:${tierCol(x.r.score)}">${fmt(x.r.score)}</b></button>`).join('') : '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
+  }).join('');
+  const fs = FEATS.filter(f => f.k !== 'easy');
+  const matrix = A.list.map(x => {
+    const has = new Set(featsOf(x.u.id).map(f => f.k));
+    return `<tr class="click" data-unit="${x.u.id}"><td><span class="dot" style="background:${DCOL[DEPT26.indexOf(dept26(x.u))]}"></span>${esc(x.u.name)}</td><td class="num"><b style="color:${tierCol(x.r.score)}">${fmt(x.r.score)}</b></td>${fs.map(f => `<td class="m">${has.has(f.k) ? `<span class="ico">${f.ico}</span>` : '<span style="color:#d5dbe4">·</span>'}</td>`).join('')}<td class="num">${has.size - (has.has('easy') ? 1 : 0)}</td></tr>`;
+  }).join('');
+  return `<p class="muted">특징이 같은 업무끼리 묶었습니다. 한 업무가 여러 특징에 들어갈 수 있습니다. 업무량·전문성·민원·시기 특징은 4개 항목으로 평가한 <b>주요 업무</b>에서만 판단합니다. 점의 색은 2026 부서입니다.</p>
+    <div class="fgrid">${cards}</div>
+    <div class="card" style="margin-top:14px"><h2>업무별 특징 한눈에 보기</h2><p class="muted">특징이 많이 겹치는 업무일수록 한 사람에게 몰리지 않게 나누는 것이 좋습니다.</p>
+      <div style="overflow-x:auto"><table class="matrix"><thead><tr><th>업무</th><th class="num">곤란도</th>${fs.map(f => `<th class="v" title="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</th>`).join('')}<th class="num">개수</th></tr></thead><tbody>${matrix}</tbody></table></div></div>`;
+}
+
+/* ---------- 업무 상세(팝업) ---------- */
+function unitDetail(uid){
+  const u = unitById(uid), r = resultOf(uid), A = analysis(), d = dept26(u), di = DEPT26.indexOf(d);
+  if (!r || r.score == null) return `<h2>${esc(u.name)}</h2><p class="muted">아직 응답이 없습니다.</p>`;
+  const s = r.st, xs = (R.raw || {})[uid] || [], col = tierCol(r.score);
+  const crits = D.criteria.filter(c => c.scope === (u.major ? 'major' : 'other'));
+  const pc = D.criteria.find(c => c.type === 'periods'), per = (R.periods || {})[uid] || {};
+  const cms = (R.comments || []).filter(c => c.unit === uid);
+  const diff = r.score - A.avg;
+  const pos = s.n > 1 && s.lo > A.avg ? '95% 신뢰구간 전체가 전체 평균보다 위에 있어 <b>평균보다 확실히 높은 업무</b>로 볼 수 있습니다.'
+    : s.n > 1 && s.hi < A.avg ? '95% 신뢰구간 전체가 전체 평균보다 아래에 있어 <b>평균보다 확실히 낮은 업무</b>로 볼 수 있습니다.'
+    : '95% 신뢰구간이 전체 평균에 걸쳐 있어 평균과 <b>뚜렷한 차이가 있다고 보기는 어렵습니다</b>.';
+  const top = u.major ? crits.filter(c => r.crit[c.id] != null).sort((a, b) => r.crit[b.id] - r.crit[a.id])[0] : null;
+  return `<h2>${esc(u.name)}</h2>
+    <div class="row small"><span><span class="dot" style="background:${DCOL[di]}"></span>2026 ${d}</span><span class="tag ${u.major ? 'major' : 'other'}">${u.major ? '주요 업무(4개 항목 평가)' : '기타 업무(종합 1개 항목)'}</span><span class="tag ${tierOf(r.score)}">${TIER[tierOf(r.score)].name}</span>
+      ${featsOf(uid).filter(f => f.k !== 'hi').map(f => `<span class="tag other" title="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</span>`).join('')}</div>
+    <div class="tiles">
+      <div class="tile"><b style="color:${col}">${fmt(r.score)}</b><span>곤란도 점수(절사평균)</span></div>
+      <div class="tile"><b>${A.rank[uid]} / ${A.n}위</b><span>전체 순위</span></div>
+      <div class="tile"><b>${fmt(s.lo)} ~ ${fmt(s.hi)}</b><span>평균 ${fmt(s.mean)}의 95% 신뢰구간</span></div>
+      <div class="tile"><b>${fmt(s.med)}</b><span>중앙값 · 사분위 ${fmt(s.q1)}~${fmt(s.q3)}</span></div>
+      <div class="tile"><b>${fmt(r.sd)}</b><span>표준편차${r.sd >= 1 ? ' · 의견 엇갈림' : ''}</span></div>
+      <div class="tile"><b>${r.n}명</b><span>응답자${r.n < 10 ? ' · 10명 미만 참고용' : ''}</span></div>
+    </div>
+    <div class="say">전체 업무 평균(${fmt(A.avg)})보다 <b>${fmt(Math.abs(diff))}점 ${diff >= 0 ? '높고' : '낮고'}</b>, ${pos}${top ? ` 4개 항목 중에서는 <b>${esc(top.name.replace(/\(.*\)/, ''))}</b>(${fmt(r.crit[top.id])}점) 부담이 가장 큽니다.` : ''}${r.vacRate >= 50 ? ` 응답자의 ${Math.round(r.vacRate)}%가 방학 중 근무가 있다고 답했습니다.` : ''}</div>
+    <div class="g2" style="grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);align-items:start">
+      <div><h3>응답자별 곤란도 분포</h3>${boxSvg([{xs, col, label: u.name}], {avg: A.avg, compact: true})}
+        <p class="muted small">상자 = 가운데 50%(사분위), 굵은 세로선 = 중앙값, ◇ = 평균, 아래 굵은 선 = 평균의 95% 신뢰구간, 점 = 응답자 한 명.</p></div>
+      <div><h3>점수대별 응답 수</h3>${histSvg(xs, col)}</div>
+    </div>
+    ${u.major ? `<h3>항목별 평균 (검은 선 = 95% 신뢰구간)</h3>${critSvg(crits, [{col, crit: r.crit, raw: (R.critRaw || {})[uid]}])}
+      <p class="muted small">곤란도 점수는 항목 평균의 가중 합입니다: ${crits.map(c => `${esc(c.name.replace(/\(.*\)/, ''))} ×${c.weight}`).join(', ')}.</p>` : ''}
+    ${u.major && pc ? `<h3>바쁜 시기 (응답자 중 고른 비율)</h3>${periodSvg(per, r.n, pc)}<p class="muted small">"${esc(pc.noneLabel || '없음')}" ${per[pc.noneLabel] || 0}명. 방학은 곤란도 점수와 따로, 가산점 검토에 씁니다.</p>` : ''}
+    <h3>세부 업무 ${u.fragments.length}개</h3><div class="chips">${u.fragments.map(f => `<span class="chip">${esc(frag(f)?.name || f)}</span>`).join('')}</div>
+    <h3>의견 ${cms.length}개</h3>${cms.length ? cms.map(c => `<div class="cm">${esc(c.text)}</div>`).join('') : '<p class="muted">의견이 없습니다.</p>'}
+    <div class="row" style="margin-top:12px"><span class="sp"></span><button type="button" class="btn" data-cmpadd="${uid}" ${cmp.has(uid) || cmp.size >= 3 ? 'disabled' : ''}>${cmp.has(uid) ? '비교 목록에 있음' : '비교에 넣기'}</button></div>`;
+}
+
+/* ---------- 업무 비교(팝업) ---------- */
+function compareView(){
+  const ids = [...cmp].filter(id => resultOf(id)?.score != null), A = analysis();
+  if (ids.length < 2) return '<h2>업무 비교</h2><p class="muted">결과가 있는 업무를 2~3개 고르세요.</p>';
+  const COLS = ['#2a78d6', '#eb6834', '#1baf7a'];
+  const us = ids.map((id, i) => ({id, u: unitById(id), r: resultOf(id), xs: (R.raw || {})[id] || [], col: COLS[i]}));
+  // 짝마다 Welch t검정, 여러 번 비교하므로 Holm 방법으로 p값 보정
+  const pairs = [];
+  for (let i = 0; i < us.length; i++) for (let j = i + 1; j < us.length; j++) { const w = welch(us[i].xs, us[j].xs); if (w) pairs.push({a: us[i], b: us[j], w}); }
+  const m = pairs.length;
+  [...pairs].sort((x, y) => x.w.p - y.w.p).reduce((prev, pr, k) => (pr.adj = Math.min(1, Math.max(prev, pr.w.p * (m - k)))), 0);
+  const allMajor = us.every(x => x.u.major);
+  const crits = D.criteria.filter(c => c.scope === 'major');
+  const say = pairs.map(pr => {
+    const hiU = pr.w.diff >= 0 ? pr.a : pr.b, loU = pr.w.diff >= 0 ? pr.b : pr.a, sig = pr.adj < 0.05;
+    return `<li><b>${esc(hiU.u.name)}</b>이(가) <b>${esc(loU.u.name)}</b>보다 평균 ${fmt(Math.abs(pr.w.diff))}점 높습니다. ${sig
+      ? `이 차이는 <b style="color:var(--hi)">통계적으로 의미가 있습니다</b>(${pText(pr.adj)}, 효과 크기 ${effWord(pr.w.d)}).`
+      : `다만 <b>우연에 의한 차이일 수 있어</b> 확실히 다르다고 보기는 어렵습니다(${pText(pr.adj)}).`}</li>`;
+  }).join('');
+  return `<h2>업무 비교</h2>
+    <div class="row small">${us.map(x => `<span><span class="dot" style="background:${x.col}"></span><b>${esc(x.u.name)}</b> ${fmt(x.r.score)}점 · ${A.rank[x.id]}위</span>`).join('')}</div>
+    <h3>결론</h3><ul class="say" style="padding-left:28px">${say}</ul>
+    <h3>응답자별 곤란도 분포</h3>${boxSvg(us.map(x => ({xs: x.xs, col: x.col, label: x.u.name})), {avg: A.avg, label: true, aria: '비교 분포'})}
+    ${allMajor ? `<h3>항목별 평균</h3>${critSvg(crits, us.map(x => ({col: x.col, crit: x.r.crit, raw: (R.critRaw || {})[x.id]})))}` : '<p class="muted small">기타 업무가 섞여 있어 항목별 비교는 생략합니다(기타 업무는 종합 1개 항목만 평가).</p>'}
+    <h3>통계 요약</h3><div style="overflow-x:auto"><table><thead><tr><th>업무</th><th class="num">곤란도</th><th class="num">평균</th><th class="num">95% 신뢰구간</th><th class="num">중앙값</th><th class="num">사분위</th><th class="num">표준편차</th><th class="num">응답</th></tr></thead><tbody>
+      ${us.map(x => `<tr><td><span class="dot" style="background:${x.col}"></span>${esc(x.u.name)}</td><td class="num"><b>${fmt(x.r.score)}</b></td><td class="num">${fmt(x.r.st.mean)}</td><td class="num">${fmt(x.r.st.lo)}~${fmt(x.r.st.hi)}</td><td class="num">${fmt(x.r.st.med)}</td><td class="num">${fmt(x.r.st.q1)}~${fmt(x.r.st.q3)}</td><td class="num">${fmt(x.r.sd)}</td><td class="num">${x.r.n}</td></tr>`).join('')}</tbody></table></div>
+    <h3>검정 결과(Welch t검정)</h3><div style="overflow-x:auto"><table><thead><tr><th>비교</th><th class="num">평균 차이</th><th class="num">t</th><th class="num">자유도</th><th class="num">p</th><th class="num">보정 p(Holm)</th><th class="num">효과 크기 d</th></tr></thead><tbody>
+      ${pairs.map(pr => `<tr><td>${esc(pr.a.u.name)} − ${esc(pr.b.u.name)}</td><td class="num">${fmt(pr.w.diff)}</td><td class="num">${fmt(pr.w.t)}</td><td class="num">${fmt(pr.w.df, 1)}</td><td class="num">${fmt(pr.w.p, 3)}</td><td class="num"><b>${fmt(pr.adj, 3)}</b></td><td class="num">${fmt(pr.w.d)} (${effWord(pr.w.d)})</td></tr>`).join('')}</tbody></table></div>
+    <p class="muted small">두 업무의 응답자별 곤란도 평균을 비교했습니다. 보정 p가 0.05보다 작으면 "의미 있는 차이"로 봅니다. 효과 크기 d는 0.2 작음, 0.5 중간, 0.8 이상 큼.</p>`;
+}
+
+/* =========================================================
+   2027 편성
+   ========================================================= */
+function bonusOf(uid){
+  const b = P.bonus[uid] || {};
+  return Math.min(BONUS.reduce((a, x) => a + (b[x.k] ? (+P.bonusPts[x.k] || 0) : 0), 0), +P.bonusCap || 0);
+}
+const unitPoints = uid => { const r = resultOf(uid); return r && r.score != null ? r.score + bonusOf(uid) : null; };
+function unitDept(u){ return FIXED[u.id] || P.deptOf['U:' + u.id] || DEFAULT_DEPT[u.group] || DEPTS[0]; }
+/** 배정 대상 목록: 업무 단위, 쪼갠 세부 업무, 평가의 두 영역 */
+function planItems(){
+  const out = [];
+  units.forEach(u => {
+    const pts = unitPoints(u.id), tier = tierOf(resultOf(u.id)?.score);
+    if (u.id === EVAL_UNIT){
+      const s = Math.max(0, Math.min(100, +P.evalShare || 0)) / 100;
+      out.push({key:'E:cur', uid:u.id, name:'평가 (교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * s, dept:'교육과정부', fixed:true, tier});
+      out.push({key:'E:onl', uid:u.id, name:'평가 (온라인공동교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * (1 - s), dept:'온라인공동교육과정부', fixed:true, tier});
+      return;
+    }
+    const dept = unitDept(u), fixed = !!FIXED[u.id];
+    if (P.split[u.id] && u.fragments.length > 1) u.fragments.forEach(f => out.push({key:'F:' + f, uid:u.id, fid:f, name: frag(f)?.name || f, parent:u.name, frags:[f], pts: pts == null ? null : pts / u.fragments.length, dept: fixed ? dept : (P.deptOf['F:' + f] || dept), fixed, tier}));
+    else out.push({key:'U:' + u.id, uid:u.id, name:u.name, frags:u.fragments, pts, dept, fixed, tier});
+  });
+  return out;
+}
+const staffName = t => t.name || (t.head ? DEPTS[dIdx(t.dept)].replace(/부$/, '') + '부장' : `${DEPTS[dIdx(t.dept)].slice(0, 2)} 부원 ${P.staff.filter(x => x.dept === t.dept && !x.head).findIndex(x => x.id === t.id) + 1}`);
+/** 교사별 부담 = 배정 업무 점수 합 + 부장 기본 부담 + 시수 보정 */
+function computeLoads(assign = P.assign, items = planItems()){
+  const L = {};
+  const hrs = P.staff.filter(t => +t.hours > 0).map(t => +t.hours), avgH = hrs.length ? hrs.reduce((a, b) => a + b, 0) / hrs.length : 0;
+  P.staff.forEach(t => L[t.id] = {t, items:[], work:0, head: t.head ? +P.headLoad || 0 : 0, adj: (+P.hoursCoef && +t.hours > 0) ? +P.hoursCoef * (avgH - +t.hours) : 0});
+  items.forEach(it => { const l = L[assign[it.key]]; if (l) { l.items.push(it); l.work += it.pts || 0; } });
+  Object.values(L).forEach(l => { l.total = l.work + l.head + l.adj; l.high = l.items.filter(it => it.tier === 'hi').length; });
+  return L;
+}
+function loadStats(L){
+  const ms = Object.values(L).filter(l => !l.t.head), tot = ms.map(l => l.total);
+  if (!tot.length) return {avg:0, sd:0, max:0, min:0, range:0, maxHigh:0, inRange:0};
+  // 부서 안 격차: 자동 배정이 실제로 줄일 수 있는 값(부서 사이 차이는 인원 배치로 조정)
+  const inRange = Math.max(0, ...DEPTS.map(d => { const t = ms.filter(l => l.t.dept === d).map(l => l.total); return t.length > 1 ? Math.max(...t) - Math.min(...t) : 0; }));
+  const avg = tot.reduce((a, b) => a + b, 0) / tot.length;
+  return {avg, sd: Math.sqrt(tot.reduce((a, b) => a + (b - avg) ** 2, 0) / tot.length), max: Math.max(...tot), min: Math.min(...tot), range: Math.max(...tot) - Math.min(...tot), maxHigh: Math.max(...ms.map(l => l.high)), inRange};
+}
+
+/* ----- 자동 배정 세 가지 안(부장 제외, 같은 부서 부원끼리) ----- */
+const PLAN_KINDS = [
+  {k:'balance', name:'① 부담 균형 우선', why:'점수가 큰 업무부터, 그때 부담이 가장 적은 부원에게 줍니다. 1인 부담 격차를 가장 줄이는 방식입니다.'},
+  {k:'spread',  name:'② 고강도 업무 분산', why:'🔥 고강도 업무를 먼저 부원마다 하나씩 고르게 나눈 뒤, 나머지로 부담을 맞춥니다. 한 사람에게 힘든 업무가 몰리지 않습니다.'},
+  {k:'bundle',  name:'③ 연관 업무 묶기', why:'배정 묶음(강사 운영, 시간표·수강 편성, 홍보 등)에 함께 든 업무를 한 사람에게 줍니다. 업무 연계와 인수인계가 쉽습니다.'}
+];
+function autoPlan(kind){
+  const items = planItems(), A = {};
+  // 부장에게 준 업무와(유지 선택 시) 직접 옮긴 업무는 그대로 둔다
+  items.forEach(it => {
+    const t = P.staff.find(x => x.id === P.assign[it.key]);
+    if (t && (t.head || (P.keepManual && P.manual[it.key]))) A[it.key] = t.id;
+  });
+  const base = computeLoads(A, items), cur = {}, high = {};
+  P.staff.forEach(t => { cur[t.id] = base[t.id].total; high[t.id] = base[t.id].high; });
+  DEPTS.forEach(d => {
+    const mem = P.staff.filter(t => t.dept === d && !t.head);
+    const todo = items.filter(it => it.dept === d && !A[it.key]);
+    if (!mem.length || !todo.length) return;
+    let groups = todo.map(it => [it]);
+    if (kind === 'bundle'){
+      const parent = {}, find = k => parent[k] === k ? k : (parent[k] = find(parent[k]));
+      todo.forEach(it => parent[it.key] = it.key);
+      (D.bundles || []).forEach(b => {
+        const ks = todo.filter(it => it.frags.some(f => b.fragments.includes(f))).map(it => it.key);
+        ks.slice(1).forEach(k => { parent[find(k)] = find(ks[0]); });
+      });
+      const gm = {}; todo.forEach(it => (gm[find(it.key)] = gm[find(it.key)] || []).push(it));
+      groups = Object.values(gm);
+    }
+    const gp = g => g.reduce((a, it) => a + (it.pts || 0), 0), gh = g => g.filter(it => it.tier === 'hi').length;
+    groups.sort((a, b) => (kind === 'spread' ? gh(b) - gh(a) : 0) || gp(b) - gp(a));
+    groups.forEach(g => {
+      const h = gh(g);
+      const pick = mem.reduce((m, x) => {
+        if (kind === 'spread' && h && high[x.id] !== high[m.id]) return high[x.id] < high[m.id] ? x : m;
+        return cur[x.id] < cur[m.id] ? x : m;
+      }, mem[0]);
+      g.forEach(it => A[it.key] = pick.id);
+      cur[pick.id] += gp(g); high[pick.id] += h;
+    });
+  });
+  const L = computeLoads(A, items), st = loadStats(L);
+  // 묶음 유지율: 같은 부서 안에서 한 묶음의 업무가 모두 한 사람에게 간 비율
+  let bt = 0, bk = 0;
+  (D.bundles || []).forEach(b => DEPTS.forEach(d => {
+    const its = items.filter(it => it.dept === d && it.frags.some(f => b.fragments.includes(f)));
+    if (its.length < 2) return; bt++; if (new Set(its.map(it => A[it.key])).size === 1) bk++;
+  }));
+  return {kind, assign: A, L, st, bundles: bt ? bk / bt : 1, unassigned: items.filter(it => !A[it.key]).length};
+}
+let PLANS = null;   // 자동 배정 안 계산 결과(화면에 보여 줄 때만)
+
+/** 부원 8명(전체 11명 − 부장 3명)을 부서별 업무 점수에 비례해 나눈 추천 인원 */
+function suggestSeats(items){
+  const members = STAFF_TOTAL - DEPTS.length;
+  const tot = DEPTS.map(d => items.filter(it => it.dept === d).reduce((a, it) => a + (it.pts || 0), 0)), sum = tot.reduce((a, b) => a + b, 0) || 1;
+  const raw = tot.map(t => t / sum * members), seats = raw.map(x => Math.max(1, Math.floor(x)));
+  while (seats.reduce((a, b) => a + b, 0) < members){ let bi = 0, bv = -Infinity; raw.forEach((x, i) => { const v = x - seats[i]; if (v > bv) { bv = v; bi = i; } }); seats[bi]++; }
+  while (seats.reduce((a, b) => a + b, 0) > members){ let bi = -1, bv = Infinity; raw.forEach((x, i) => { const v = x - seats[i]; if (seats[i] > 1 && v < bv) { bv = v; bi = i; } }); if (bi < 0) break; seats[bi]--; }
+  return {seats, tot};
+}
+
+function itemChip(it){
+  return `<div class="it" draggable="true" data-item="${esc(it.key)}" style="--tc:${it.tier ? TIER[it.tier].col : 'var(--line)'}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.fixed ? ' · 부서 고정' : ''} · 누르면 메뉴">
+    ${it.fixed ? '<span class="ico" title="부서 고정">📌</span>' : ''}<span class="nm">${esc(it.name)}${it.parent ? `<br><span class="small muted">${esc(it.parent)}</span>` : ''}</span>
+    ${it.tier === 'hi' ? '<span class="ico" title="고강도">🔥</span>' : ''}<span class="pt">${fmt(it.pts, 1)}</span></div>`;
+}
+function viewPlan(){
+  const items = planItems(), L = computeLoads(), st = loadStats(L);
+  const assigned = items.filter(it => L[P.assign[it.key]]).length;
+  const heads = P.staff.filter(t => t.head).length, total = P.staff.length;
+  const maxT = Math.max(st.avg * 1.6, ...Object.values(L).map(l => l.total), 1);
+  const sug = suggestSeats(items), curSeats = DEPTS.map(d => P.staff.filter(t => t.dept === d && !t.head).length);
+  const sameSeat = sug.seats.every((s, i) => s === curSeats[i]);
+
+  const cols = DEPTS.map((d, i) => {
+    const ppl = P.staff.filter(t => t.dept === d).sort((a, b) => b.head - a.head);
+    const pool = items.filter(it => it.dept === d && !L[P.assign[it.key]]).sort((a, b) => (b.pts || 0) - (a.pts || 0));
+    const sum = items.filter(it => it.dept === d).reduce((a, it) => a + (it.pts || 0), 0), mem = ppl.filter(t => !t.head).length;
+    return `<div class="col pcol" style="--c:${DCOL[i]};--cs:${DSOFT[i]}"><div class="col-h"><h3>${d}</h3>
+      <div class="sub">${ppl.length}명(부장 ${ppl.filter(t => t.head).length} + 부원 ${mem}) · 업무 점수 합 <b>${fmt(sum, 1)}</b> · 부원 1인 평균 <b>${mem ? fmt(sum / mem, 1) : '-'}</b></div>
+      <div class="row no-print" style="margin-top:6px"><button type="button" class="btn sm" data-seat="${d}|-1" ${mem < 1 ? 'disabled' : ''}>부원 −</button><button type="button" class="btn sm" data-seat="${d}|1">부원 +</button></div></div>
+      <div class="col-b">
+        <div class="pool" data-drop="pool|${d}"><h4>미배정 ${pool.length}개 ${pool.length ? '· 사람 칸으로 끌어 놓거나 눌러서 배정' : ''}</h4><div class="items">${pool.map(itemChip).join('')}</div></div>
+        ${ppl.map(t => { const l = L[t.id], dev = st.avg ? (l.total - st.avg) / st.avg : 0;
+          const c = t.head ? 'var(--d0)' : Math.abs(dev) <= 0.1 ? 'var(--ok)' : dev > 0 ? 'var(--hi)' : 'var(--mid)';
+          return `<div class="person ${t.head ? 'head' : ''}" data-drop="${t.id}">
+            <div class="ph">${t.head ? '<span class="tag major">부장</span>' : ''}<input type="text" data-sname="${t.id}" value="${esc(t.name)}" placeholder="${esc(staffName(Object.assign({}, t, {name:''})))} (이름)" aria-label="이름">
+              <input type="number" min="0" max="30" data-shours="${t.id}" value="${t.hours || ''}" placeholder="시수" title="주당 수업 시수(시수 보정용)" aria-label="수업 시수"></div>
+            <div class="row small"><span>부담 <b>${fmt(l.total, 1)}</b></span>${l.high ? `<span class="ico" title="고강도 업무 수">🔥×${l.high}</span>` : ''}${l.adj ? `<span class="muted">시수 보정 ${l.adj > 0 ? '+' : ''}${fmt(l.adj, 1)}</span>` : ''}${t.head && P.headLoad ? `<span class="muted">부장 +${P.headLoad}</span>` : ''}</div>
+            <div class="load" title="초록 띠 = 부원 평균 ±10%"><span class="band" style="left:${st.avg * .9 / maxT * 100}%;width:${st.avg * .2 / maxT * 100}%"></span><i style="width:${Math.max(0, l.total) / maxT * 100}%;background:${c}"></i><b style="left:${st.avg / maxT * 100}%"></b></div>
+            <div class="items">${l.items.sort((a, b) => (b.pts || 0) - (a.pts || 0)).map(itemChip).join('') || `<span class="small muted">${t.head ? '부장 고유 업무만(필요하면 끌어 놓기)' : '업무를 끌어 놓으세요'}</span>`}</div></div>`; }).join('')}
+      </div></div>`;
+  }).join('');
+
+  return `<div class="notice warn small">교사 이름은 이 브라우저에만 저장되고 서버로 보내지 않습니다. 공용 PC라면 작업 후 <b>편성안 파일로 저장</b>하고 브라우저 기록을 지우세요.</div>
+    <div class="plan-top">
+      <div class="stat"><b style="color:${total === STAFF_TOTAL ? 'var(--ok)' : 'var(--err)'}">${total} / ${STAFF_TOTAL}명</b><span>부장 ${heads} + 부원 ${total - heads}</span></div>
+      <div class="stat"><b>${assigned} / ${items.length}</b><span>배정한 업무</span></div>
+      <div class="stat"><b>${fmt(st.avg, 1)}</b><span>부원 1인 평균 부담</span></div>
+      <div class="stat"><b>${fmt(st.range, 1)}</b><span>부원 부담 격차(최대−최소)</span></div>
+      <div class="stat"><b>${st.maxHigh}개</b><span>한 사람 최다 🔥 고강도</span></div>
+    </div>
+    ${total !== STAFF_TOTAL ? `<div class="notice err">전체 인원이 ${STAFF_TOTAL}명이 되도록 부서별 부원 수를 맞춰 주세요(지금 ${total}명).</div>` : ''}
+    ${!sameSeat ? `<div class="notice info small">업무 점수에 비례한 <b>추천 부원 수</b>: ${DEPTS.map((d, i) => `${d} ${sug.seats[i]}명`).join(', ')} (지금 ${curSeats.join('·')}명). <button type="button" class="btn sm" data-act="apply-seats">추천 인원으로 바꾸기</button></div>` : ''}
+    <div class="card no-print"><div class="row"><h2 style="margin:0">자동 배정</h2><span class="muted small">부장을 뺀 부원에게, 업무가 속한 부서 안에서만 배정합니다.</span><span class="sp"></span>
+      <label class="small"><input type="checkbox" data-pb="keepManual" ${P.keepManual ? 'checked' : ''}> 직접 옮긴 업무는 유지</label>
+      <button type="button" class="btn primary" data-act="plans">세 가지 안 비교하기</button>
+      <button type="button" class="btn danger sm" data-act="clear-assign">배정 모두 지우기</button></div>
+      ${PLANS ? plansView() : ''}</div>
+    <div class="cols">${cols}</div>
+    <p class="muted small">📌 = 부서 고정(공동교육과정Ⅰ·Ⅱ → 온라인공동교육과정부, 강사·생기부·일과 → 교무기획부, 홍보·설명회·대학 연계 → 교육과정부, 평가는 두 영역으로 나눠 고정). 막대 색: 초록 평균 ±10%, 빨강 많음, 주황 적음. 업무를 누르면 담당 변경·부서 이동·쪼개기 메뉴가 나옵니다.</p>
+    ${settingsCard()}`;
+}
+function plansView(){
+  const rk = p => [Math.round(p.st.inRange * 100), p.st.maxHigh, Math.round(p.st.sd * 100)];
+  const better = (a, b) => { const x = rk(a), y = rk(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
+  const best = PLANS.reduce((m, p) => better(p, m) ? p : m, PLANS[0]);
+  const minIn = Math.min(...PLANS.map(p => p.st.inRange));
+  const minHigh = Math.min(...PLANS.map(p => p.st.maxHigh)), maxB = Math.max(...PLANS.map(p => p.bundles));
+  return `<div class="plans" style="margin-top:12px">${PLANS.map(p => {
+    const k = PLAN_KINDS.find(x => x.k === p.kind), ms = Object.values(p.L).filter(l => !l.t.head).sort((a, b) => DEPTS.indexOf(a.t.dept) - DEPTS.indexOf(b.t.dept) || b.total - a.total);
+    const mx = Math.max(...ms.map(l => l.total), 1);
+    return `<div class="plan ${p === best ? 'rec' : ''}"><h3>${k.name} ${p === best ? '<span class="tag major">추천</span>' : ''}</h3><div class="why">${k.why}</div>
+      <table><tbody>
+        <tr><td>부서 안 최대 격차</td><td class="num"><b>${fmt(p.st.inRange, 2)}</b>${Math.abs(p.st.inRange - minIn) < 0.005 ? ' ✓' : ''}</td></tr>
+        <tr><td>전체 격차(최대−최소)</td><td class="num">${fmt(p.st.range, 2)}</td></tr>
+        <tr><td>부담 표준편차</td><td class="num">${fmt(p.st.sd, 2)}</td></tr>
+        <tr><td>한 사람 최다 🔥 고강도</td><td class="num"><b>${p.st.maxHigh}개</b>${p.st.maxHigh === minHigh ? ' ✓' : ''}</td></tr>
+        <tr><td>연관 업무 묶음 유지</td><td class="num">${Math.round(p.bundles * 100)}%${p.bundles === maxB ? ' ✓' : ''}</td></tr>
+        ${p.unassigned ? `<tr><td colspan="2" style="color:var(--err)">부원이 없는 부서의 업무 ${p.unassigned}개는 남습니다</td></tr>` : ''}
+      </tbody></table>
+      <div class="pbars">${ms.map(l => `<div><span title="${esc(staffName(l.t))}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span class="dot" style="background:${DCOL[dIdx(l.t.dept)]}"></span>${esc(staffName(l.t))}</span><span class="lb"><i style="width:${l.total / mx * 100}%;background:${DCOL[dIdx(l.t.dept)]}"></i></span><span class="num">${fmt(l.total, 1)}</span></div>`).join('')}</div>
+      <button type="button" class="btn ${p === best ? 'primary' : ''}" data-applyplan="${p.kind}" style="width:100%">이 안 적용</button></div>`;
+  }).join('')}</div>
+  <p class="muted small">추천 = 같은 부서 부원끼리의 부담 격차가 가장 작은 안(같으면 고강도 업무가 더 고르게, 그다음 표준편차가 작은 안). 부서 사이의 차이는 자동 배정으로 줄일 수 없으니 위의 추천 부원 수로 조정하세요. ✓ = 그 지표에서 가장 좋은 안. 적용한 뒤에도 업무를 끌어 옮겨 고칠 수 있습니다.</p>`;
+}
+function settingsCard(){
+  return `<details class="card set no-print"><summary>점수·가산점·보정 기준</summary>
+    <div class="row small" style="margin-top:10px"><label>평가 업무 중 교육과정 영역 비율 <input type="number" min="0" max="100" step="5" data-p="evalShare" value="${esc(P.evalShare)}">%</label>
+      <span class="muted">(나머지는 온라인공동교육과정 영역)</span></div>
+    <div class="row small" style="margin-top:8px"><label>부장 기본 부담 +<input type="number" step="0.5" min="0" data-p="headLoad" value="${esc(P.headLoad)}"></label>
+      <label>수업 시수 보정 계수 <input type="number" step="0.05" min="0" data-p="hoursCoef" value="${esc(P.hoursCoef)}"></label>
+      <span class="muted">시수 보정 = 계수 × (평균 시수 − 본인 시수). 0이면 쓰지 않습니다.</span></div>
+    <div class="row small" style="margin-top:8px">${BONUS.map(x => `<label>${x.name} +<input type="number" step="0.05" min="0" data-bp="${x.k}" value="${esc(P.bonusPts[x.k])}"></label>`).join('')}
+      <label>가산점 상한 +<input type="number" step="0.1" min="0" data-p="bonusCap" value="${esc(P.bonusCap)}"></label></div>
+    <div style="overflow-x:auto;margin-top:10px"><table><thead><tr><th>업무</th><th class="num">곤란도</th>${BONUS.map(x => `<th>${x.name}</th>`).join('')}<th class="num">점수</th></tr></thead><tbody>
+      ${units.map(u => { const r = resultOf(u.id), b = P.bonus[u.id] || {};
+        return `<tr><td>${esc(u.name)}${r && r.vacRate >= 50 && !b.vac ? ' <span class="tag warn" title="응답자 절반 이상이 방학 근무">방학 가산 검토</span>' : ''}</td><td class="num">${fmt(r?.score)}</td>${BONUS.map(x => `<td><input type="checkbox" data-bonus="${u.id}|${x.k}" ${b[x.k] ? 'checked' : ''} aria-label="${esc(u.name + ' ' + x.name)}"></td>`).join('')}<td class="num"><b>${fmt(unitPoints(u.id))}</b></td></tr>`; }).join('')}</tbody></table></div>
+    <p class="muted small">업무 점수 = 설문 곤란도(절사평균) + 가산점(상한까지). 가산점·보정 기준은 인사자문위원회에서 확정하세요.</p></details>`;
+}
+function itemMenu(){
+  const it = planItems().find(x => x.key === menu.key);
+  if (!it) return '';
+  const ppl = P.staff.filter(t => t.dept === it.dept).sort((a, b) => b.head - a.head), u = unitById(it.uid);
+  const canSplit = it.key.startsWith('U:') && u.fragments.length > 1, canJoin = it.key.startsWith('F:');
+  return `<div class="menu" style="left:${menu.x}px;top:${menu.y}px" role="menu">
+    <div class="mh"><b>${esc(it.name)}</b> · ${fmt(it.pts, 2)}점</div>
+    <div class="mh">담당 정하기</div>
+    ${ppl.map(t => `<button type="button" data-to="${t.id}">${P.assign[it.key] === t.id ? '✓ ' : ''}${esc(staffName(t))}${t.head ? ' (부장)' : ''}</button>`).join('')}
+    <button type="button" data-to="">미배정으로</button>
+    ${!it.fixed ? `<hr><div class="mh">다른 부서로 옮기기</div>${DEPTS.filter(d => d !== it.dept).map(d => `<button type="button" data-movedept="${d}">→ ${d}</button>`).join('')}` : '<hr><div class="mh">📌 부서 고정 업무</div>'}
+    ${canSplit ? `<hr><button type="button" data-splitu="${it.uid}">세부 업무 ${u.fragments.length}개로 쪼개기</button>` : ''}
+    ${canJoin ? `<hr><button type="button" data-joinu="${it.uid}">다시 하나로 합치기</button>` : ''}
+    <hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button></div>`;
+}
+
+/* ---------- 분장표 출력 ---------- */
+function viewOutput(){
+  const L = computeLoads(), items = planItems();
+  const un = items.filter(it => !L[P.assign[it.key]]);
+  const blocks = DEPTS.map((d, i) => {
+    const ts = P.staff.filter(t => t.dept === d).sort((a, b) => b.head - a.head);
+    if (!ts.length) return '';
+    const ex = (D.excluded || []).find(e => e.dept === d);
+    return `<div class="out-dept" style="--c:${DCOL[i]}"><h3>${esc(d)}</h3><table><thead><tr><th style="width:130px">담당</th><th>업무</th><th>업무 내용</th><th class="num">점수</th></tr></thead><tbody>
+      ${ts.map(t => { const l = L[t.id], its = l.items;
+        const headRow = t.head && ex ? [{name:'부장 업무', frags:[], text: ex.tasks}] : [];
+        const rows = headRow.concat(its);
+        if (!rows.length) return `<tr><td><b>${esc(staffName(t))}</b></td><td colspan="3" class="muted">배정된 업무 없음</td></tr>`;
+        return rows.map((it, k) => `<tr>${k === 0 ? `<td rowspan="${rows.length}"><b>${esc(staffName(t))}</b>${t.head ? '<br><span class="tag major">부장</span>' : ''}<br><span class="muted small">합계 ${fmt(l.total)}</span></td>` : ''}
+          <td>${it.parent ? esc(it.parent) + ' 중<br>' : ''}<b>${esc(it.name)}</b></td>
+          <td class="small">${it.text ? esc(it.text) : it.frags.map(f => esc(frag(f)?.origin || frag(f)?.name)).join('<br>')}</td><td class="num">${it.text ? '' : fmt(it.pts)}</td></tr>`).join(''); }).join('')}
+      </tbody></table></div>`;
+  }).join('');
+  return `<div class="card"><div class="row no-print"><h2 style="margin:0">2027학년도 업무분장표(안)</h2><span class="sp"></span>
+      <button type="button" class="btn" data-act="save-plan">편성안 파일로 저장</button><button type="button" class="btn" data-act="open-plan">편성안 불러오기</button>
+      <button type="button" class="btn" data-act="csv">엑셀용 CSV</button><button type="button" class="btn primary" data-act="print">인쇄 / PDF</button></div>
+    <h2 class="print-only">2027학년도 업무분장표(안)</h2>
+    ${un.length ? `<div class="notice warn no-print">아직 담당이 없는 업무가 ${un.length}개 있습니다: ${un.slice(0, 8).map(it => esc(it.name)).join(', ')}${un.length > 8 ? ' …' : ''}</div>` : ''}
+    ${blocks}
+    <p class="small muted">점수 = 설문 곤란도(절사평균) + 가산점(상한 ${P.bonusCap}). 쪼갠 업무는 세부 업무 수로 똑같이 나누고, 평가는 교육과정 ${P.evalShare}% · 온라인공동교육과정 ${100 - P.evalShare}%로 나눔. 기초 데이터: 2026학년도 업무 곤란도 조사.</p></div>`;
+}
+function csv(){
+  const L = computeLoads(), lines = [['부서','담당','부장','업무','세부 업무','업무 내용(2026 원문)','점수','교사 합계']];
+  P.staff.slice().sort((a, b) => DEPTS.indexOf(a.dept) - DEPTS.indexOf(b.dept) || b.head - a.head).forEach(t => {
+    const l = L[t.id];
+    if (!l.items.length) lines.push([t.dept, staffName(t), t.head ? 'O' : '', '', '', '', '', r2(l.total)]);
+    l.items.forEach(it => lines.push([t.dept, staffName(t), t.head ? 'O' : '', it.parent || it.name, it.parent ? it.name : '', it.frags.map(f => frag(f)?.origin || '').join(' / '), it.pts == null ? '' : r2(it.pts), r2(l.total)]));
+  });
+  planItems().filter(it => !L[P.assign[it.key]]).forEach(it => lines.push([it.dept, '(미배정)', '', it.parent || it.name, it.parent ? it.name : '', '', it.pts == null ? '' : r2(it.pts), '']));
+  download('2027_업무분장표(안).csv', '﻿' + lines.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n'), 'text/csv');
+}
+function download(name, text, type){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type: type + ';charset=utf-8'}));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/* ---------- 예시 데이터 ---------- */
+function demoResults(){
+  const rnd = (m, s) => { let x = 0; for (let i = 0; i < 6; i++) x += Math.random(); return Math.min(5, Math.max(1, m + (x - 3) * s)); };
+  const crits = D.criteria.map(c => ({id:c.id, name:c.name, weight:c.weight}));
+  const n = 28, head = ['단위ID','단위명','주요업무','응답자 수','곤란도 점수(절사평균)','단순 평균','표준편차','비고', ...crits.map(c => c.name + ' 평균'), '방학 근무 응답률','의견 수'];
+  const raw = {}, critRaw = {}, periods = {}, rows = [];
+  const pc = D.criteria.find(c => c.type === 'periods');
+  units.forEach(u => {
+    const base = u.major ? 2.6 + Math.random() * 1.8 : 1.6 + Math.random() * 2, spread = Math.random() < .2 ? 1.6 : 0.7;
+    const xs = Array.from({length:n}, () => r2(rnd(base, spread)));
+    raw[u.id] = xs; critRaw[u.id] = {};
+    const s = [...xs].sort((a, b) => a - b), cut = Math.floor(n * 0.1), kept = s.slice(cut, n - cut);
+    const mean = xs.reduce((a, b) => a + b, 0) / n, trim = kept.reduce((a, b) => a + b, 0) / kept.length;
+    const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1));
+    const vac = u.major ? Math.round(Math.random() * 70) : '';
+    if (u.major && pc){ periods[u.id] = {}; pc.periods.forEach(p => periods[u.id][p.name] = Math.round(Math.random() * n * (p.kind === 'vacation' ? vac / 100 : 0.6))); }
+    const cm = crits.map(c => {
+      if ((c.id === 'c0') !== !u.major) return '';
+      const b = base + (Math.random() - .5) * 1.2, arr = Array.from({length:n}, () => Math.round(rnd(b, .8)));
+      critRaw[u.id][c.id] = arr; return r2(arr.reduce((a, x) => a + x, 0) / n);
+    });
+    rows.push([u.id, u.name, u.major ? '주요' : '', n, r2(trim), r2(mean), r2(sd), sd >= 1 ? '의견 차이 큼: 협의 필요' : '', ...cm, vac === '' ? '' : vac + '%', Math.floor(Math.random() * 4)]);
+  });
+  const sample = ['업무 시기가 학기 초에 몰려 힘듭니다.', '두 사람이 나누어 맡으면 좋겠습니다.', 'NEIS 처리량이 많습니다.', '외부 기관 연락이 잦습니다.'];
+  const comments = units.flatMap(u => Array.from({length: Math.floor(Math.random() * 3)}, () => ({unit:u.id, name:u.name, text: sample[Math.floor(Math.random() * sample.length)]})));
+  const today = new Date(), byDate = {};
+  for (let i = 4; i >= 0; i--){ const d = new Date(today - i * 864e5).toISOString().slice(0, 10); byDate[d] = [3, 9, 7, 5, 4][4 - i]; }
+  return {ok:true, demo:true, generatedAt: new Date().toISOString(), summary:{head, rows, submissions:n}, criteria:crits, raw, critRaw, periods, comments, people:{status:{started:2, drafting:3, submitted:n}, byDate}};
+}
+
+/* =========================================================
+   동작
+   ========================================================= */
+function setAssign(key, tid, manual = true){
+  if (tid) P.assign[key] = tid; else delete P.assign[key];
+  if (manual) P.manual[key] = true; else delete P.manual[key];
+}
+function moveItem(key, target){
+  const it = planItems().find(x => x.key === key); if (!it) return;
+  if (target.startsWith('pool|')) { const d = target.slice(5); if (d !== it.dept && !changeDept(it, d)) return; setAssign(key, ''); }
+  else {
+    const t = P.staff.find(x => x.id === target); if (!t) return;
+    if (t.dept !== it.dept && !changeDept(it, t.dept)) return;
+    setAssign(key, t.id);
+  }
+  PLANS = null; savePlan(); render();
+}
+function changeDept(it, d){
+  if (it.fixed) { alert(`'${it.name}'은(는) ${it.dept}에 고정된 업무라 다른 부서로 옮길 수 없습니다.`); return false; }
+  if (it.key.startsWith('F:')) P.deptOf[it.key] = d; else P.deptOf['U:' + it.uid] = d;
+  setAssign(it.key, '');
+  return true;
+}
+function changeSeats(d, delta){
+  if (delta > 0) P.staff.push({id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), dept: d, head: false, name: '', hours: 0});
+  else {
+    const mem = P.staff.filter(t => t.dept === d && !t.head), t = mem[mem.length - 1];
+    if (!t) return;
+    const has = Object.values(P.assign).filter(x => x === t.id).length;
+    if ((has || t.name) && !confirm(`${staffName(t)} 자리를 없앨까요?${has ? ` 맡은 업무 ${has}개는 미배정으로 돌아갑니다.` : ''}`)) return;
+    Object.keys(P.assign).forEach(k => { if (P.assign[k] === t.id) delete P.assign[k]; });
+    P.staff = P.staff.filter(x => x !== t);
+  }
+  PLANS = null;
+}
+
+document.addEventListener('click', e => {
+  const tEl = e.target;
+  if (menu && !tEl.closest('.menu') && !tEl.closest('[data-item]')) { menu = null; renderLayer(); if (!tEl.closest('[data-act],[data-tab],[data-sec],[data-unit],[data-seat]')) return; }
+  if (tEl.closest('[data-close]') && !tEl.closest('.modal')) { modal = null; return renderLayer(); }
+  const tb = tEl.closest('[data-tab]'); if (tb && !tb.disabled){ tab = tb.dataset.tab; menu = null; render(); window.scrollTo(0, 0); return; }
+  const sec = tEl.closest('[data-sec]'); if (sec){ aSec = sec.dataset.sec; return render(); }
+  const ck = tEl.closest('[data-cmp]'); if (ck) return;   // 체크박스는 change에서 처리
+  const add = tEl.closest('[data-cmpadd]'); if (add){ cmp.add(add.dataset.cmpadd); render(); return; }
+  const un = tEl.closest('[data-unit]'); if (un){ menu = null; modal = {type:'unit', id: un.dataset.unit}; return renderLayer(); }
+  const chip = tEl.closest('[data-item]');
+  if (chip){ const r = chip.getBoundingClientRect(); menu = {key: chip.dataset.item, x: Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 310), y: r.bottom + window.scrollY + 4}; return renderLayer(); }
+  const to = tEl.closest('[data-to]'); if (to && menu){ const k = menu.key; menu = null; return moveItem(k, to.dataset.to ? to.dataset.to : 'pool|' + planItems().find(x => x.key === k).dept); }
+  const mv = tEl.closest('[data-movedept]'); if (mv && menu){ const k = menu.key; menu = null; return moveItem(k, 'pool|' + mv.dataset.movedept); }
+  const sp = tEl.closest('[data-splitu]'); if (sp){ const u = unitById(sp.dataset.splitu); delete P.assign['U:' + u.id]; delete P.manual['U:' + u.id]; P.split[u.id] = true; menu = null; PLANS = null; savePlan(); return render(); }
+  const jn = tEl.closest('[data-joinu]'); if (jn){ const u = unitById(jn.dataset.joinu); u.fragments.forEach(f => { delete P.assign['F:' + f]; delete P.manual['F:' + f]; delete P.deptOf['F:' + f]; }); P.split[u.id] = false; menu = null; PLANS = null; savePlan(); return render(); }
+  const seat = tEl.closest('[data-seat]'); if (seat){ const [d, n] = seat.dataset.seat.split('|'); changeSeats(d, +n); savePlan(); return render(); }
+  const ap = tEl.closest('[data-applyplan]');
+  if (ap){ const p = PLANS.find(x => x.kind === ap.dataset.applyplan); P.assign = Object.assign({}, p.assign); Object.keys(P.manual).forEach(k => { if (!P.assign[k]) delete P.manual[k]; }); PLANS = null; savePlan(); return render(); }
+  const a = tEl.closest('[data-act]'); if (!a) return;
+  switch (a.dataset.act){
+    case 'close': modal = null; return renderLayer();
+    case 'login': return doLogin();
+    case 'setup': return doSetup();
+    case 'mode': loginMode = loginMode === 'setup' ? 'login' : 'setup'; return render();
+    case 'logout': return doLogout();
+    case 'refresh': return loadResults(false);
+    case 'reset-pin': return resetPin();
+    case 'demo': R = demoResults(); CACHE = null; store.set(RES_KEY, R); tab = 'analysis'; return render();
+    case 'open-res': return document.getElementById('resFile').click();
+    case 'save-res': return download(`곤란도_결과_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(R, null, 1), 'application/json');
+    case 'open-plan': return document.getElementById('planFile').click();
+    case 'save-plan': return download(`2027_편성안_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(P, null, 1), 'application/json');
+    case 'cmp-clear': cmp.clear(); return render();
+    case 'cmp-open': modal = {type:'cmp'}; return renderLayer();
+    case 'plans': PLANS = PLAN_KINDS.map(k => autoPlan(k.k)); return render();
+    case 'apply-seats': {
+      const sug = suggestSeats(planItems()).seats;
+      DEPTS.forEach((d, i) => { let cur = P.staff.filter(t => t.dept === d && !t.head).length; while (cur < sug[i]) { changeSeats(d, 1); cur++; } });
+      DEPTS.forEach((d, i) => { let cur = P.staff.filter(t => t.dept === d && !t.head).length; while (cur > sug[i]) { const before = P.staff.length; changeSeats(d, -1); if (P.staff.length === before) break; cur--; } });
+      savePlan(); return render();
+    }
+    case 'clear-assign': if (!confirm('모든 담당 배정을 지울까요?')) return; P.assign = {}; P.manual = {}; PLANS = null; savePlan(); return render();
+    case 'csv': return csv();
+    case 'print': return window.print();
+  }
+});
+document.addEventListener('change', e => {
+  const el = e.target, d = el.dataset;
+  if (d.cmp){ if (el.checked) { if (cmp.size < 3) cmp.add(d.cmp); } else cmp.delete(d.cmp); return render(); }
+  if (d.ui){ rankFilter = el.value; return render(); }
+  if (d.sname){ P.staff.find(t => t.id === d.sname).name = el.value.trim().slice(0, 20); savePlan(); return render(); }
+  if (d.shours){ P.staff.find(t => t.id === d.shours).hours = Math.max(0, +el.value || 0); }
+  else if (d.p){ P[d.p] = el.value === '' ? 0 : +el.value; }
+  else if (d.pb){ P[d.pb] = el.checked; }
+  else if (d.bp){ P.bonusPts[d.bp] = +el.value || 0; }
+  else if (d.bonus){ const [uid, k] = d.bonus.split('|'); (P.bonus[uid] = P.bonus[uid] || {})[k] = el.checked; }
+  else if (el.id === 'planFile' || el.id === 'resFile'){
+    const f = el.files[0]; if (!f) return;
+    f.text().then(txt => {
+      try {
+        const obj = JSON.parse(txt);
+        if (el.id === 'planFile'){ if (!obj.staff) throw new Error('새 편성안 형식이 아닙니다(이전 버전 파일은 쓸 수 없습니다).'); Object.assign(P, obj); savePlan(); tab = 'plan'; }
+        else { if (!obj.summary) throw new Error('결과 파일 형식이 아닙니다.'); R = Object.assign(obj, {file: true}); CACHE = null; store.set(RES_KEY, R); tab = 'analysis'; }
+        PLANS = null; render();
+      } catch (err) { alert('파일을 읽지 못했습니다: ' + err.message); }
+      el.value = '';
+    });
+    return;
+  } else return;
+  PLANS = null; savePlan(); render();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if (menu) { menu = null; return renderLayer(); } if (modal) { modal = null; return renderLayer(); } }
+  if (e.key !== 'Enter') return;
+  const id = e.target.id;
+  if (id === 'lgId' || id === 'lgPw') doLogin();
+  if (/^su/.test(id)) doSetup();
+  if (id === 'rpName') resetPin();
+  if (e.target.dataset.sname) e.target.blur();
+});
+// 끌어 놓기
+let dragKey = null;
+document.addEventListener('dragstart', e => { const c = e.target.closest && e.target.closest('[data-item]'); if (!c) return; dragKey = c.dataset.item; c.classList.add('drag'); menu = null; renderLayer(); try { e.dataTransfer.setData('text/plain', dragKey); e.dataTransfer.effectAllowed = 'move'; } catch {} });
+document.addEventListener('dragend', () => { dragKey = null; document.querySelectorAll('.over,.drag').forEach(x => x.classList.remove('over', 'drag')); });
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('[data-drop]'); if (!z || !dragKey) return; e.preventDefault(); document.querySelectorAll('.over').forEach(x => x !== z && x.classList.remove('over')); z.classList.add('over'); });
+document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('[data-drop]'); if (!z || !dragKey) return; e.preventDefault(); const k = dragKey; dragKey = null; moveItem(k, z.dataset.drop); });
+document.addEventListener('input', e => { if (e.target.id === 'lgId') store.set('duty-admin-lastid', e.target.value.trim()); });
+
+render();
+if (AUTH && AUTH.token) loadResults(true); else checkStatus();
+</script>
+</body>
+</html>

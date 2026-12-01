@@ -45,7 +45,8 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('곤란도 조사')
     .addItem('요약 다시 계산', 'updateSummary')
     .addItem('비밀번호 초기화(선생님 요청 시)', 'resetPin')
-    .addItem('관리자 키 보기(분석 도구용)', 'showAdminKey')
+    .addItem('관리자 키 보기(분석 도구 처음 설정용)', 'showAdminKey')
+    .addItem('관리자 계정 초기화(비밀번호 분실 시)', 'resetAdminAccount')
     .addToUi();
 }
 
@@ -54,6 +55,77 @@ function showAdminKey() {
   SpreadsheetApp.getUi().alert('관리자 키',
     adminKey_() + '\n\n분석·편성 도구에 이 키를 넣으면 결과를 불러올 수 있습니다.\n키가 있으면 누구나 결과를 볼 수 있으니 다른 사람과 공유하지 마세요.',
     SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+/* ---------- 관리자 계정(아이디·비밀번호)과 로그인 유지 ---------- */
+var SESSION_DAYS = 30, ADMIN_FAILS = 5, ADMIN_LOCK_MIN = 10;
+
+function adminAccount_() {
+  var s = PropertiesService.getScriptProperties().getProperty('ADMIN_ACCOUNT');
+  return s ? JSON.parse(s) : null;
+}
+function saveAdminAccount_(a) { PropertiesService.getScriptProperties().setProperty('ADMIN_ACCOUNT', JSON.stringify(a)); }
+function pwHash_(id, pw) { return hmac_('admin|' + id + '|' + pw); }
+
+/** 처음 한 번: 관리자 키로 아이디·비밀번호를 만든다(이미 있으면 키로 바꾼다). */
+function adminSetup_(p) {
+  if (!p.key || String(p.key) !== adminKey_()) throw new Error('관리자 키가 맞지 않습니다. 응답 시트 메뉴의 관리자 키를 확인해 주세요.');
+  var id = String(p.id || '').trim(), pw = String(p.pw || '');
+  if (!/^[A-Za-z0-9._-]{3,30}$/.test(id)) throw new Error('아이디는 영문·숫자·._- 로 3~30자로 정해 주세요.');
+  if (pw.length < 8) throw new Error('비밀번호는 8자 이상으로 정해 주세요.');
+  saveAdminAccount_({ id: id, hash: pwHash_(id, pw), fails: 0, lockUntil: 0 });
+  PropertiesService.getScriptProperties().deleteProperty('ADMIN_SESSIONS');
+  return newSession_(id);
+}
+
+function adminLogin_(p) {
+  var a = adminAccount_();
+  if (!a) throw new Error('관리자 계정이 아직 없습니다. 처음 설정을 먼저 해 주세요.');
+  var now = Date.now();
+  if (a.lockUntil && a.lockUntil > now) throw new Error('비밀번호를 여러 번 틀려 잠겼습니다. ' + ADMIN_LOCK_MIN + '분 뒤에 다시 시도해 주세요.');
+  var id = String(p.id || '').trim();
+  if (id !== a.id || pwHash_(id, String(p.pw || '')) !== a.hash) {
+    a.fails = (a.fails || 0) + 1;
+    if (a.fails >= ADMIN_FAILS) { a.fails = 0; a.lockUntil = now + ADMIN_LOCK_MIN * 60000; }
+    saveAdminAccount_(a);
+    throw new Error('아이디 또는 비밀번호가 맞지 않습니다.');
+  }
+  a.fails = 0; a.lockUntil = 0; saveAdminAccount_(a);
+  return newSession_(id);
+}
+
+function sessions_() {
+  var s = PropertiesService.getScriptProperties().getProperty('ADMIN_SESSIONS');
+  var o = s ? JSON.parse(s) : {}, now = Date.now();
+  Object.keys(o).forEach(function (k) { if (o[k] < now) delete o[k]; });
+  return o;
+}
+function newSession_(id) {
+  var o = sessions_(), token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  var keys = Object.keys(o).sort(function (x, y) { return o[x] - o[y]; });
+  while (keys.length >= 20) delete o[keys.shift()];      // 오래된 로그인부터 정리
+  o[token] = Date.now() + SESSION_DAYS * 864e5;
+  PropertiesService.getScriptProperties().setProperty('ADMIN_SESSIONS', JSON.stringify(o));
+  return { ok: true, token: token, id: id, expires: new Date(o[token]).toISOString() };
+}
+function dropSession_(token) {
+  var o = sessions_(); delete o[token];
+  PropertiesService.getScriptProperties().setProperty('ADMIN_SESSIONS', JSON.stringify(o));
+}
+/** 관리자 요청 확인: 로그인 토큰 또는 관리자 키 */
+function adminAuth_(p) {
+  if (p.token && sessions_()[String(p.token)]) return true;
+  if (p.key && String(p.key) === adminKey_()) return true;
+  throw new Error('로그인이 필요합니다. 다시 로그인해 주세요.');
+}
+
+/** 메뉴: 관리자 계정을 지운다(비밀번호를 잊었을 때). 이후 관리자 키로 다시 만든다. */
+function resetAdminAccount() {
+  var ui = SpreadsheetApp.getUi();
+  if (ui.alert('관리자 계정 초기화', '관리자 아이디·비밀번호와 모든 로그인 유지 상태를 지웁니다. 분석 도구에서 관리자 키로 계정을 다시 만들어야 합니다. 계속할까요?', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty('ADMIN_ACCOUNT'); props.deleteProperty('ADMIN_SESSIONS');
+  ui.alert('초기화했습니다.');
 }
 
 /** 결과 조회용 관리자 키. 처음 한 번 만들어 스크립트 속성에 둔다. */
@@ -70,8 +142,9 @@ function adminKey_() {
  */
 function doGet(e) {
   if (e && e.parameter && e.parameter.ping) return json_({ ok: true, message: '업무 곤란도 조사 응답을 받고 있습니다.' });
-  return HtmlService.createHtmlOutputFromFile('Survey')
-    .setTitle('2027학년도 업무분장 편성을 위한 업무 곤란도 조사')
+  var admin = e && e.parameter && e.parameter.page === 'admin';
+  return HtmlService.createHtmlOutputFromFile(admin ? 'Admin' : 'Survey')
+    .setTitle(admin ? '업무분장 분석·편성 도구' : '2027학년도 업무분장 편성을 위한 업무 곤란도 조사')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
@@ -79,7 +152,8 @@ function doGet(e) {
  * 설문 요청 받기
  *   login  : {name, pin}            → 처음이면 등록, 있으면 저장된 응답을 돌려줌
  *   save   : {name, pin, draft}     → 중간 저장
- *   admin  : {key}                  → 분석·편성 도구용 결과(이름 정보 없음). 관리자 키 필요
+ *   adminStatus / adminSetup {key,id,pw} / adminLogin {id,pw} / adminLogout {token} → 관리자 계정·로그인 유지
+ *   admin  : {token 또는 key}       → 분석·편성 도구용 결과(이름 정보 없음)
  *   resetPin : {key, name}          → 비밀번호 초기화(이름은 암호화 값으로만 찾고 저장하지 않음). 관리자 키 필요
  *   submit : {name, pin, answers, criteria, version, draft} → 최종 제출(이전 제출이 있으면 대체)
  *            answers[i] = {unit, name, major, scores:{항목ID: 1~5}, detail:{항목ID: [선택한 시기 이름]}, comment}
@@ -101,8 +175,12 @@ function handle_(text) {
     var p = JSON.parse(text);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var action = String(p.action || '');
+    if (action === 'adminStatus') return { ok: true, hasAccount: !!adminAccount_() };
+    if (action === 'adminSetup') return adminSetup_(p);
+    if (action === 'adminLogin') return adminLogin_(p);
+    if (action === 'adminLogout') { dropSession_(String(p.token || '')); return { ok: true }; }
     if (action === 'admin' || action === 'resetPin') {
-      if (!p.key || String(p.key) !== adminKey_()) throw new Error('관리자 키가 맞지 않습니다.');
+      adminAuth_(p);
       if (action === 'admin') return adminData_(ss);
       return resetPinByName_(ss, p.name);
     }
@@ -200,7 +278,7 @@ function computeSummary_(ss) {
   crits.forEach(function (c) { head.push(c.name + ' 평균'); });
   head.push('방학 근무 응답률', '의견 수');
 
-  var rawScores = {}, periodCounts = {};
+  var rawScores = {}, periodCounts = {}, critRaw = {};
   var table = order.map(function (uid) {
     var u = units[uid];
     // 한 사람의 이 업무 곤란도 = 그 사람이 매긴 항목 점수의 가중 평균
@@ -211,6 +289,11 @@ function computeSummary_(ss) {
     }).filter(function (v) { return v !== null; });
     rawScores[uid] = scores.map(round_);
     periodCounts[uid] = u.periods;
+    // 항목별 1인 점수 목록(분석 도구의 항목별 신뢰구간용)
+    critRaw[uid] = {};
+    Object.keys(u.subs).forEach(function (sid) {
+      Object.keys(u.subs[sid]).forEach(function (cid) { (critRaw[uid][cid] = critRaw[uid][cid] || []).push(u.subs[sid][cid]); });
+    });
     var st = stats_(scores);
     var notes = [];
     if (st.n < 10) notes.push('응답 10명 미만: 참고용');
@@ -222,7 +305,7 @@ function computeSummary_(ss) {
     row.push(commentCount[uid] || 0);
     return row;
   });
-  return { head: head, table: table, submissions: submissions, crits: crits, rawScores: rawScores, periodCounts: periodCounts };
+  return { head: head, table: table, submissions: submissions, crits: crits, rawScores: rawScores, periodCounts: periodCounts, critRaw: critRaw };
 }
 
 /** 업무 단위별 요약을 다시 계산해 '요약' 시트에 쓴다. */
@@ -245,6 +328,7 @@ function updateSummary() {
  * 분석·편성 도구에 보내는 결과. 이름이나 이름키는 넣지 않는다.
  *   summary  : 요약 표(head, rows)
  *   raw      : 업무별 1인 곤란도 목록(분포용, 순서 섞음)
+ *   critRaw  : 업무별·항목별 1인 점수 목록(항목마다 따로 섞음)
  *   periods  : 업무별 시기 선택 수
  *   comments : 업무별 의견(제출ID 없이)
  *   people   : 상태별 인원, 날짜별 제출 수
@@ -252,10 +336,9 @@ function updateSummary() {
 function adminData_(ss) {
   var r = computeSummary_(ss);
   // 제출 순서로 사람을 짐작하지 못하도록 업무별 점수 순서를 섞는다
-  Object.keys(r.rawScores).forEach(function (k) {
-    var a = r.rawScores[k];
-    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
-  });
+  Object.keys(r.rawScores).forEach(function (k) { shuffle_(r.rawScores[k]); });
+  // 항목별 점수도 항목마다 따로 섞어, 한 사람의 항목 점수끼리 이어 볼 수 없게 한다
+  Object.keys(r.critRaw).forEach(function (k) { Object.keys(r.critRaw[k]).forEach(function (c) { shuffle_(r.critRaw[k][c]); }); });
   var comments = ensureSheet_(ss, SHEET.comment, HEADERS.comment).getDataRange().getValues().slice(1)
     .filter(function (x) { return x[0] !== ''; })
     .map(function (x) { return { unit: String(x[2]), name: String(x[3]), text: String(x[4]).replace(/^'/, '') }; });
@@ -272,7 +355,7 @@ function adminData_(ss) {
   return {
     ok: true, generatedAt: new Date().toISOString(),
     summary: { head: r.head, rows: r.table, submissions: r.submissions },
-    criteria: r.crits, raw: r.rawScores, periods: r.periodCounts, comments: comments,
+    criteria: r.crits, raw: r.rawScores, critRaw: r.critRaw, periods: r.periodCounts, comments: comments,
     people: { status: status, byDate: byDate }
   };
 }
@@ -462,6 +545,11 @@ function text_(v) { return safe_(String(v == null ? '' : v).slice(0, LIMITS.text
 
 /** 시트가 =, +, -, @ 로 시작하는 글을 수식으로 실행하지 않도록 막는다. */
 function safe_(s) { return /^[=+\-@]/.test(s) ? "'" + s : s; }
+
+function shuffle_(a) {
+  for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
+  return a;
+}
 
 function round_(n) { return Math.round(n * 100) / 100; }
 
