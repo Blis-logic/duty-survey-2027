@@ -36,6 +36,7 @@ function setup() {
   var sum = ss.getSheetByName(SHEET.summary) || ss.insertSheet(SHEET.summary);
   if (sum.getLastRow() === 0) sum.getRange(1, 1).setValue('아직 응답이 없습니다.');
   secret_();
+  adminKey_();
   return '준비 완료';
 }
 
@@ -44,7 +45,23 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('곤란도 조사')
     .addItem('요약 다시 계산', 'updateSummary')
     .addItem('비밀번호 초기화(선생님 요청 시)', 'resetPin')
+    .addItem('관리자 키 보기(분석 도구용)', 'showAdminKey')
     .addToUi();
+}
+
+/** 메뉴: 분석·편성 도구(admin.html)에 넣을 관리자 키를 보여 준다. */
+function showAdminKey() {
+  SpreadsheetApp.getUi().alert('관리자 키',
+    adminKey_() + '\n\n분석·편성 도구에 이 키를 넣으면 결과를 불러올 수 있습니다.\n키가 있으면 누구나 결과를 볼 수 있으니 다른 사람과 공유하지 마세요.',
+    SpreadsheetApp.getUi().ButtonSet.OK);
+}
+
+/** 결과 조회용 관리자 키. 처음 한 번 만들어 스크립트 속성에 둔다. */
+function adminKey_() {
+  var props = PropertiesService.getScriptProperties();
+  var k = props.getProperty('ADMIN_KEY');
+  if (!k) { k = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 8); props.setProperty('ADMIN_KEY', k); }
+  return k;
 }
 
 /** 주소 확인용 */
@@ -56,6 +73,7 @@ function doGet() {
  * 설문 요청 받기
  *   login  : {name, pin}            → 처음이면 등록, 있으면 저장된 응답을 돌려줌
  *   save   : {name, pin, draft}     → 중간 저장
+ *   admin  : {key}                  → 분석·편성 도구용 결과(이름 정보 없음). 관리자 키 필요
  *   submit : {name, pin, answers, criteria, version, draft} → 최종 제출(이전 제출이 있으면 대체)
  *            answers[i] = {unit, name, major, scores:{항목ID: 1~5}, detail:{항목ID: [선택한 시기 이름]}, comment}
  */
@@ -66,6 +84,10 @@ function doPost(e) {
     var p = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var action = String(p.action || '');
+    if (action === 'admin') {
+      if (!p.key || String(p.key) !== adminKey_()) throw new Error('관리자 키가 맞지 않습니다.');
+      return json_(adminData_(ss));
+    }
     if (['login', 'save', 'submit'].indexOf(action) < 0) throw new Error('알 수 없는 요청입니다. 설문 페이지를 새로 고쳐 주세요.');
 
     var who = login_(ss, p.name, p.pin);
@@ -121,12 +143,10 @@ function doPost(e) {
   }
 }
 
-/** 업무 단위별 요약을 다시 계산해 '요약' 시트에 쓴다. */
-function updateSummary() {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+/** 업무 단위별 요약을 계산한다(시트에 쓰지 않음). 요약 시트와 분석 도구가 함께 쓴다. */
+function computeSummary_(ss) {
   var resp = ensureSheet_(ss, SHEET.resp, HEADERS.resp);
   var critSheet = ensureSheet_(ss, SHEET.crit, HEADERS.crit);
-  var sum = ss.getSheetByName(SHEET.summary) || ss.insertSheet(SHEET.summary);
 
   var crits = critSheet.getDataRange().getValues().slice(1)
     .filter(function (r) { return r[0] !== ''; })
@@ -145,9 +165,10 @@ function updateSummary() {
   var units = {}, order = [];
   data.forEach(function (r) {
     var uid = String(r[3]);
-    if (!units[uid]) { units[uid] = { name: r[4], major: r[5], c: {}, subs: {}, vac: {} }; order.push(uid); }
+    if (!units[uid]) { units[uid] = { name: r[4], major: r[5], c: {}, subs: {}, vac: {}, periods: {} }; order.push(uid); }
     var u = units[uid]; u.name = r[4]; u.major = r[5];
     var sub = u.subs[r[0]] || (u.subs[r[0]] = {});
+    if (r[9]) String(r[9]).replace(/^'/, '').split(', ').forEach(function (pn) { if (pn) u.periods[pn] = (u.periods[pn] || 0) + 1; });
     if (r[8] === '') return;
     var v = Number(r[8]);
     sub[r[6]] = v;
@@ -161,6 +182,7 @@ function updateSummary() {
   crits.forEach(function (c) { head.push(c.name + ' 평균'); });
   head.push('방학 근무 응답률', '의견 수');
 
+  var rawScores = {}, periodCounts = {};
   var table = order.map(function (uid) {
     var u = units[uid];
     // 한 사람의 이 업무 곤란도 = 그 사람이 매긴 항목 점수의 가중 평균
@@ -169,6 +191,8 @@ function updateSummary() {
       Object.keys(x).forEach(function (cid) { var k = weight[cid] || 0; if (k > 0) { w += k; s += k * x[cid]; } });
       return w ? s / w : null;
     }).filter(function (v) { return v !== null; });
+    rawScores[uid] = scores.map(round_);
+    periodCounts[uid] = u.periods;
     var st = stats_(scores);
     var notes = [];
     if (st.n < 10) notes.push('응답 10명 미만: 참고용');
@@ -180,7 +204,14 @@ function updateSummary() {
     row.push(commentCount[uid] || 0);
     return row;
   });
+  return { head: head, table: table, submissions: submissions, crits: crits, rawScores: rawScores, periodCounts: periodCounts };
+}
 
+/** 업무 단위별 요약을 다시 계산해 '요약' 시트에 쓴다. */
+function updateSummary() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sum = ss.getSheetByName(SHEET.summary) || ss.insertSheet(SHEET.summary);
+  var r = computeSummary_(ss), head = r.head, table = r.table, submissions = r.submissions;
   sum.clearContents();
   sum.getRange(1, 1).setValue('총 제출 ' + submissions + '명 · 계산 시각 ' +
     Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'));
@@ -190,6 +221,42 @@ function updateSummary() {
   if (table.length) sum.getRange(5, 1, table.length, head.length).setValues(table);
   sum.setFrozenRows(4);
   return table.length;
+}
+
+/**
+ * 분석·편성 도구에 보내는 결과. 이름이나 이름키는 넣지 않는다.
+ *   summary  : 요약 표(head, rows)
+ *   raw      : 업무별 1인 곤란도 목록(분포용, 순서 섞음)
+ *   periods  : 업무별 시기 선택 수
+ *   comments : 업무별 의견(제출ID 없이)
+ *   people   : 상태별 인원, 날짜별 제출 수
+ */
+function adminData_(ss) {
+  var r = computeSummary_(ss);
+  // 제출 순서로 사람을 짐작하지 못하도록 업무별 점수 순서를 섞는다
+  Object.keys(r.rawScores).forEach(function (k) {
+    var a = r.rawScores[k];
+    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = a[i]; a[i] = a[j]; a[j] = t; }
+  });
+  var comments = ensureSheet_(ss, SHEET.comment, HEADERS.comment).getDataRange().getValues().slice(1)
+    .filter(function (x) { return x[0] !== ''; })
+    .map(function (x) { return { unit: String(x[2]), name: String(x[3]), text: String(x[4]).replace(/^'/, '') }; });
+  var tz = Session.getScriptTimeZone(), byDate = {};
+  ensureSheet_(ss, SHEET.sub, HEADERS.sub).getDataRange().getValues().slice(1).forEach(function (x) {
+    if (x[0] === '' || !x[1]) return;
+    var d = Utilities.formatDate(new Date(x[1]), tz, 'yyyy-MM-dd'); byDate[d] = (byDate[d] || 0) + 1;
+  });
+  var status = { started: 0, drafting: 0, submitted: 0 };
+  ensureSheet_(ss, SHEET.people, HEADERS.people).getDataRange().getValues().slice(1).forEach(function (x) {
+    if (x[P.key] === '') return;
+    if (x[P.subId]) status.submitted++; else if (x[P.data]) status.drafting++; else status.started++;
+  });
+  return {
+    ok: true, generatedAt: new Date().toISOString(),
+    summary: { head: r.head, rows: r.table, submissions: r.submissions },
+    criteria: r.crits, raw: r.rawScores, periods: r.periodCounts, comments: comments,
+    people: { status: status, byDate: byDate }
+  };
 }
 
 /** 메뉴: 비밀번호를 잊은 선생님의 비밀번호를 초기화한다. 다음 접속 때 새 비밀번호로 정해진다. */

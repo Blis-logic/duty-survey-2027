@@ -1,4 +1,4 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
@@ -103,16 +103,16 @@ textarea{resize:vertical;min-height:54px;border-color:var(--line)}
     <span class="file" id="fileName"></span>
     <span class="spacer"></span>
     <span class="status" id="status"></span>
-    <button class="btn" data-act="undo" id="undoBtn" title="Ctrl+Z">↶ 되돌리기</button>
-    <button class="btn" data-act="open">파일 열기</button>
-    <button class="btn primary" data-act="save" title="Ctrl+S">저장</button>
-    <button class="btn" data-act="export-md">마크다운 내보내기</button>
+    <button type="button" class="btn" data-act="undo" id="undoBtn" title="Ctrl+Z">↶ 되돌리기</button>
+    <button type="button" class="btn" data-act="open">파일 열기</button>
+    <button type="button" class="btn primary" data-act="save" title="Ctrl+S">저장</button>
+    <button type="button" class="btn" data-act="export-md">마크다운 내보내기</button>
   </div>
   <nav id="tabs"></nav>
 </header>
 <main id="main"></main>
 <input type="file" id="fileInput" accept=".js,.json" hidden>
-<div id="toast" role="status"><span id="toastMsg"></span><button data-act="undo">되돌리기</button></div>
+<div id="toast" role="status"><span id="toastMsg"></span><button type="button" data-act="undo">되돌리기</button></div>
 
 <script>
 'use strict';
@@ -159,7 +159,6 @@ function emptyData(){
 const frag = id => D.fragments.find(f => f.id === id);
 const unitsOf = fid => D.units.filter(u => u.fragments.includes(fid));
 const bundlesOf = fid => D.bundles.filter(b => b.fragments.includes(fid));
-const groupLabel = code => { const g = D.groups.find(x=>x.code===code); return g ? `${g.dept} · ${g.role}` : ''; };
 function nextFragId(group){
   const nums = D.fragments.filter(f=>f.group===group).map(f=>parseInt(f.id.split('-')[1],10)||0);
   return `${group}-${pad((nums.length?Math.max(...nums):0)+1)}`;
@@ -170,17 +169,17 @@ function nextId(list, prefix){
 }
 
 /* ---------- 실행 취소 ---------- */
-let history = [], pendingSnap = null, toastTimer = null;
+let undoStack = [], pendingSnap = null, toastTimer = null;
 function snap(){
   const s = JSON.stringify(D);
-  if (history[history.length-1] !== s) history.push(s);
-  if (history.length > 100) history.shift();
+  if (undoStack[undoStack.length-1] !== s) undoStack.push(s);
+  if (undoStack.length > 100) undoStack.shift();
 }
 function undo(){
   const cur = JSON.stringify(D);
-  while (history.length && history[history.length-1] === cur) history.pop();
-  if (!history.length) return;
-  D = JSON.parse(history.pop());
+  while (undoStack.length && undoStack[undoStack.length-1] === cur) undoStack.pop();
+  if (!undoStack.length) return;
+  D = JSON.parse(undoStack.pop());
   hideToast(); changed();
 }
 function showToast(msg){
@@ -229,7 +228,7 @@ function validate(){
 /* ---------- 렌더 ---------- */
 function renderChrome(){
   const issues = validate();
-  const errs = issues.filter(i=>i.lv==='err').length, warns = issues.length - errs;
+  const errs = issues.filter(i=>i.lv==='err').length;
   document.getElementById('tabs').innerHTML = TABS.map(([k,l]) => {
     let b = '';
     if (k==='check' && issues.length) b = `<span class="badge ${errs?'err':'warn'}">${issues.length}</span>`;
@@ -242,9 +241,12 @@ function renderChrome(){
   st.textContent = dirty ? '저장 안 됨' : '저장됨';
   st.className = 'status' + (dirty ? ' dirty' : '');
   document.getElementById('fileName').textContent = fileName;
-  document.getElementById('undoBtn').disabled = !history.some(h => h !== JSON.stringify(D));
+  document.getElementById('undoBtn').disabled = !undoStack.some(h => h !== JSON.stringify(D));
   document.title = (dirty ? '● ' : '') + '업무분장 편집기';
 }
+
+const nameSpan = (id, f) => f ? `<span class="nm" data-rename="${esc(id)}" title="눌러서 업무 이름 바꾸기">${esc(f.name)}</span>` : '(없는 파편)';
+const HINT = '<p class="hint">✎ 이름 칸이나 업무 칩의 이름을 누르면 바로 고칠 수 있습니다. 칩에서 Enter로 확정, Esc로 취소합니다.</p>';
 
 function render(){
   renderChrome();
@@ -282,8 +284,6 @@ function groupHeader(g, extra=''){
     <span class="spacer"></span>${extra}</div>`;
 }
 
-const nameSpan = (id, f) => f ? `<span class="nm" data-rename="${esc(id)}" title="눌러서 업무 이름 바꾸기">${esc(f.name)}</span>` : '(없는 파편)';
-const HINT = '<p class="hint">✎ 이름 칸이나 업무 칩의 이름을 누르면 바로 고칠 수 있습니다. 칩에서 Enter로 확정, Esc로 취소합니다.</p>';
 
 function startRename(span){
   const id = span.dataset.rename, f = frag(id); if (!f) return;
@@ -475,7 +475,7 @@ function target(coll, key){
 document.addEventListener('focusin', e => { if (e.target.dataset && e.target.dataset.b) pendingSnap = JSON.stringify(D); });
 function onBind(el, finalize){
   // 칸 하나를 고치는 동안의 입력은 되돌리기 한 번으로 묶는다
-  if (pendingSnap){ if (history[history.length-1] !== pendingSnap) history.push(pendingSnap); pendingSnap = null; }
+  if (pendingSnap){ if (undoStack[undoStack.length-1] !== pendingSnap) undoStack.push(pendingSnap); pendingSnap = null; }
   const [coll, key, field] = el.dataset.b.split('|');
   if (coll === 'scaleLabels'){ D.survey.scaleLabels[+key] = el.value; changed(false); return; }
   if (field === '_'){ D[coll][+key] = el.value; changed(false); return; }
@@ -527,7 +527,7 @@ function act(a, arg, val){
     case 'dismiss-restore': restored = null; render(); return;
     case 'discard-draft':
       if (!confirm('브라우저에 임시 저장된 편집 내용을 버리고 파일 내용으로 되돌릴까요?')) return;
-      storage.del(DRAFT_KEY); D = clone(window.TASK_DATA || emptyData()); dirty = false; restored = null; history = []; render(); return;
+      storage.del(DRAFT_KEY); D = clone(window.TASK_DATA || emptyData()); dirty = false; restored = null; undoStack = []; render(); return;
 
     case 'add-frag': {
       const id = nextFragId(arg);
@@ -627,7 +627,7 @@ function loadText(text, name, handle){
     if (!Array.isArray(data.fragments) || !Array.isArray(data.units)) throw new Error('업무 데이터 형식이 아닙니다.');
     if (dirty && !confirm('저장하지 않은 편집 내용이 있습니다. 버리고 새 파일을 열까요?')) return;
     D = normalize(Object.assign(emptyData(), data)); window.TASK_DATA = clone(D);
-    fileHandle = handle; fileName = name; dirty = false; restored = null; history = [];
+    fileHandle = handle; fileName = name; dirty = false; restored = null; undoStack = [];
     storage.del(DRAFT_KEY); render();
   } catch (err) { alert('파일을 읽지 못했습니다: ' + err.message); }
 }
