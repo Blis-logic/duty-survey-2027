@@ -1545,9 +1545,8 @@ function defaultStaff(){
 const P = Object.assign({
   staff: defaultStaff(), assign: {}, manual: {}, deptOf: {}, split: {}, bonus: {},
   bonusPts: Object.fromEntries(BONUS.map(b => [b.k, b.pts])), bonusCap: 0.5, hoursCoef: 0, evalShare: 50, keepManual: true,
-  evalMode: 'shared', evalCommon: null, headDutyMul: [2, 2, 1], custom: {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false}
+  evalMode: 'shared', evalCommon: null, custom: {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false}
 }, store.get(PLAN_KEY) || {});
-if (!P.headDutyMul) P.headDutyMul = [2, 2, 1];
 if (!P.custom) P.custom = {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false};
 ['peak', 'resp'].forEach(k => { if (P.custom.w[k] == null) P.custom.w[k] = 1; });
 if (P.peakThr == null) P.peakThr = 50;
@@ -2306,13 +2305,9 @@ const unitPoints = uid => { const r = resultOf(uid), u = unitById(uid); if (!r |
   const base = u.major ? r.score : 1 + (r.score - 1) * Math.max(0, +(P.otherScale ?? 100)) / 100; return base + bonusOf(uid); };
 function unitDept(u){ return FIXED[u.id] || P.deptOf['U:' + u.id] || DEFAULT_DEPT[u.group] || DEPTS[0]; }
 const headOf = d => P.staff.find(t => t.dept === d && t.head);
-/** 주요 업무 곤란도 점수의 평균: 부장 업무 점수의 기준 */
-function medianMajor(){
-  const a = units.filter(u => u.major).map(u => unitPoints(u.id)).filter(v => v != null).sort((x, y) => x - y);
-  return a.length ? avgOf(a) : 3;
-}
 /*
- * 부장 업무(2026 업무분장표, 2026.2.6.): 곤란도는 측정하지 않았으므로 부장 업무 총점(주요 업무 곤란도 점수 평균 × 배수)을 항목 수로 똑같이 나눈다.
+ * 부장 업무(2026 업무분장표, 2026.2.6.): 곤란도를 측정하지 않았으므로 점수를 배정하지 않는다(사용자 결정 2026-12-02).
+ *   부담 합계·자동 배정 균형에는 들어가지 않고, 누가 맡는지와 '미측정 업무' 개수로만 본다.
  * 처음에는 그 부서 부장에게 두지만, 항목마다 다른 사람·다른 부서로 옮길 수 있다. 온라인공동교육과정부장은 역할 미정이라 한 항목으로 둔다.
  */
 const HEAD_DUTIES = {
@@ -2338,14 +2333,14 @@ function evalCommon(){
 const evalPart = s => P.evalMode === 'simple' ? s : evalCommon() + (1 - evalCommon()) * s;
 /** 배정 대상 목록: 부장 업무 항목, 업무 단위, 쪼갠 세부 업무, 평가의 두 영역 */
 function planItems(){
-  const out = [], med = medianMajor();
+  const out = [];
   DEPTS.forEach((d, i) => {
-    const mul = +((P.headDutyMul || [])[i] ?? 0), list = HEAD_DUTIES[d];
-    if (list) list.forEach((n, j) => out.push({key:`HD:${i}:${j}`, uid:null, name:n, frags:[], text:`${d}장 업무(2026 업무분장표)`, pts: med * mul / list.length,
+    const list = HEAD_DUTIES[d];
+    if (list) list.forEach((n, j) => out.push({key:`HD:${i}:${j}`, uid:null, name:n, frags:[], text:`${d}장 업무(2026 업무분장표) · 점수 없음`, pts: null,
       dept: P.deptOf[`HD:${i}:${j}`] || d, home:d, fixed:false, headDuty:true, mw:0, tier:null}));
     else {
       const ex = (D.excluded || []).find(e => e.dept === d);
-      out.push({key:'H:' + i, uid:null, name: d.replace(/부$/, '') + '부장 고유 업무', frags:[], text: ex ? ex.tasks : '', pts: med * mul, dept:d, fixed:true, toHead:true, head:true, mw:0, tier:null});
+      out.push({key:'H:' + i, uid:null, name: d.replace(/부$/, '') + '부장 고유 업무', frags:[], text: ex ? ex.tasks : '', pts: null, dept:d, fixed:true, toHead:true, head:true, mw:0, tier:null});
     }
   });
   units.forEach(u => {
@@ -2507,7 +2502,7 @@ function itemChip(it){
   const lockIco = it.toHead ? '<span class="ico" title="부장 고정">👑</span>' : it.fixed ? '<span class="ico" title="부서 고정">📌</span>' : it.headDuty ? '<span class="tag major" title="2026 부장 업무(옮길 수 있음)" style="padding:0 5px">부장</span>' : '';
   return `<div class="it" draggable="${it.head ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head || it.headDuty ? 'var(--accent)' : (it.uid && levelOf(it.uid)) ? levelOf(it.uid).bar : 'var(--line)'};${it.uid && levelOf(it.uid) ? '--cbg:' + levelOf(it.uid).bg : ''}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''} · 누르면 메뉴">
     ${lockIco}<span class="nm">${esc(it.name)}${it.parent ? `<br><span class="small muted">${esc(it.parent)}</span>` : ''}</span>
-    ${it.mw >= 0.5 ? '<span class="tag major" title="주요 업무" style="padding:0 5px">주</span>' : ''}${it.hi ? '<span class="ico" title="4점 이상 응답 과반(고부담)">🔥</span>' : ''}${it.resp ? '<span class="ico" title="책임·민원 4~5점 과반(고책임)">📞</span>' : ''}<span class="pt">${fmt(it.pts, 1)}</span></div>`;
+    ${it.mw >= 0.5 ? '<span class="tag major" title="주요 업무" style="padding:0 5px">주</span>' : ''}${it.hi ? '<span class="ico" title="4점 이상 응답 과반(고부담)">🔥</span>' : ''}${it.resp ? '<span class="ico" title="책임·민원 4~5점 과반(고책임)">📞</span>' : ''}<span class="pt">${it.pts == null ? '–' : fmt(it.pts, 1)}</span></div>`;
 }
 function viewPlan(){
   const items = planItems();
@@ -2603,10 +2598,8 @@ function previewBars(p){
   return `<div class="cols" style="gap:10px">${DEPTS.map((d, i) => `<div><b class="small" style="color:${DCOL[i]}">${d} · 1인 평균 ${fmt(p.terms.st.dept[i], 1)}</b><div class="pbars">${all.filter(l => l.t.dept === d).sort((a, b) => b.t.head - a.t.head).map(l => `<div><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.items.map(it => it.name).join(', '))}">${esc(staffName(l.t))}</span><span class="lb"><i style="width:${l.total / mx * 100}%;background:${DCOL[i]}"></i></span><span class="num">${fmt(l.total, 1)}</span></div>`).join('')}</div></div>`).join('')}</div>`;
 }
 function settingsCard(){
-  const med = medianMajor();
-  return `<details class="card set no-print"><summary>점수·부장 업무·가산점·보정 기준</summary>
-    <div class="row small" style="margin-top:10px"><b>부장 고유 업무 점수</b>${DEPTS.map((d, i) => `<label>${d.replace(/부$/, '')}부장 <input type="number" min="0" max="6" step="0.5" data-hd="${i}" value="${esc((P.headDutyMul || [])[i] ?? 0)}">배</label>`).join('')}
-      <span class="muted">= 주요 업무 곤란도 점수 평균(${fmt(med)}) × 배수. 교무·교육과정 부장 업무는 이 총점을 2026 업무분장표 항목 수(11개·8개)로 똑같이 나눈 항목으로 들어가, 항목마다 다른 사람에게 옮길 수 있습니다. 협의해서 정하세요.</span></div>
+  return `<details class="card set no-print"><summary>점수·가산점·보정 기준</summary>
+    <div class="notice info small" style="margin-top:10px">부장 업무 항목(교무기획부장 11개, 교육과정부장 8개, 온라인공동교육과정부장 1개)에는 <b>점수를 배정하지 않습니다.</b> 부담 합계와 자동 배정 균형에 들어가지 않고, 누가 맡는지와 '미측정 업무' 개수로만 봅니다.</div>
     <div class="row small" style="margin-top:8px"><b>평가 업무 나누기</b><label>교육과정 영역 비율 <input type="number" min="0" max="100" step="5" data-p="evalShare" value="${esc(P.evalShare)}">%</label>
       <label>방식 <select data-ps="evalMode"><option value="shared" ${P.evalMode !== 'simple' ? 'selected' : ''}>공통 부분 반영(권장)</option><option value="simple" ${P.evalMode === 'simple' ? 'selected' : ''}>영역 비율로만 나눔</option></select></label>
       ${P.evalMode !== 'simple' ? `<label>공통 부분 비율 <input type="number" min="0" max="100" step="5" data-p="evalCommon" value="${esc(P.evalCommon ?? '')}" placeholder="${Math.round(evalCommon() * 100)}" style="width:64px">% <span class="muted">(비우면 응답 자료로 자동 ${Math.round(evalCommon() * 100)}%)</span></label>` : ''}</div>
@@ -2628,14 +2621,14 @@ function itemMenu(){
   const ppl = P.staff.filter(t => t.dept === it.dept && (!it.toHead || t.head)).sort((a, b) => b.head - a.head), u = it.uid ? unitById(it.uid) : null;
   const canSplit = it.key.startsWith('U:') && u && u.fragments.length > 1, canJoin = it.key.startsWith('F:');
   return `<div class="menu" style="left:${menu.x}px;top:${menu.y}px" role="menu">
-    <div class="mh"><b>${esc(it.name)}</b> · ${fmt(it.pts, 2)}점</div>
+    <div class="mh"><b>${esc(it.name)}</b> · ${it.pts == null ? '점수 없음' : fmt(it.pts, 2) + '점'}</div>
     ${it.head ? `<div class="mh">${esc(it.text || '')}</div><div class="mh">👑 부장 고정 · 점수는 '점수·부장 업무' 설정에서 바꿉니다</div>` : `<div class="mh">담당 정하기</div>
     ${ppl.map(t => `<button type="button" data-to="${t.id}">${P.assign[it.key] === t.id ? '✓ ' : ''}${esc(staffName(t))}${t.head ? ' (부장)' : ''}</button>`).join('')}
     ${it.toHead ? '' : '<button type="button" data-to="">미배정으로</button>'}
     ${!it.fixed ? `<hr><div class="mh">다른 부서로 옮기기</div>${DEPTS.filter(d => d !== it.dept).map(d => `<button type="button" data-movedept="${d}">→ ${d}</button>`).join('')}` : `<hr><div class="mh">${it.toHead ? '👑 부장 고정 업무' : '📌 부서 고정 업무'}</div>`}
     ${canSplit ? `<hr><button type="button" data-splitu="${it.uid}">세부 업무 ${u.fragments.length}개로 쪼개기</button>` : ''}
     ${canJoin ? `<hr><button type="button" data-joinu="${it.uid}">다시 하나로 합치기</button>` : ''}
-    ${it.uid ? `<hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button>` : '<hr><div class="mh">2026 부장 업무 · 곤란도 미측정(부장 업무 총점을 항목 수로 나눈 값)</div>'}`}</div>`;
+    ${it.uid ? `<hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button>` : '<hr><div class="mh">2026 부장 업무 · 곤란도 미측정 · 점수 없음</div>'}`}</div>`;
 }
 
 /* ---------- 분장표 출력 ---------- */
@@ -2660,7 +2653,7 @@ function viewOutput(){
     <h2 class="print-only">2027학년도 업무분장표(안)</h2>
     ${un.length ? `<div class="notice warn no-print">아직 담당이 없는 업무가 ${un.length}개 있습니다: ${un.slice(0, 8).map(it => esc(it.name)).join(', ')}${un.length > 8 ? ' …' : ''}</div>` : ''}
     ${blocks}
-    <p class="small muted">점수 = 곤란도(계산 기준 탭의 방식) + 가산점(상한 ${P.bonusCap}). 부장 고유 업무 = 주요 업무 곤란도 점수 평균 × 배수. 쪼갠 업무는 세부 업무 수로 똑같이 나누고, 평가는 교육과정 ${P.evalShare}% · 온라인공동교육과정 ${100 - P.evalShare}%로 나눔. 기초 데이터: 2026학년도 업무 곤란도 조사.</p></div>`;
+    <p class="small muted">점수 = 곤란도(계산 기준 탭의 방식) + 가산점(상한 ${P.bonusCap}). 부장 업무 항목은 점수 없음. 쪼갠 업무는 세부 업무 수로 똑같이 나누고, 평가는 교육과정 ${P.evalShare}% · 온라인공동교육과정 ${100 - P.evalShare}%로 나눔. 기초 데이터: 2026학년도 업무 곤란도 조사.</p></div>`;
 }
 function csv(){
   const L = computeLoads(), lines = [['부서','담당','부장','업무','세부 업무','업무 내용(2026 원문)','점수','교사 합계']];
@@ -2819,7 +2812,6 @@ document.addEventListener('change', e => {
   if (d.cmd){ S.committee[d.cmd] = el.value.trim().slice(0, 20); saveCalc(); return render(); }
   if (d.cw){ P.custom.w[d.cw] = +el.value; savePlan(); if (PLANS) PLANS.forEach(p => p.mine = objective(p.terms, P.custom.w)); return render(); }
   if (d.cb){ P.custom[d.cb] = el.checked; savePlan(); return render(); }
-  if (d.hd){ P.headDutyMul[+d.hd] = Math.max(0, +el.value || 0); PLANS = null; savePlan(); return render(); }
   if (d.cmp){ if (el.checked) { if (cmp.size < 3) cmp.add(d.cmp); } else cmp.delete(d.cmp); return render(); }
   if (d.ui){ kind = el.value; return render(); }
   if (d.sname){ P.staff.find(t => t.id === d.sname).name = el.value.trim().slice(0, 20); savePlan(); return render(); }
