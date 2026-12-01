@@ -463,8 +463,9 @@ const savePlan = () => store.set(PLAN_KEY, P);
    ---------------------------------------------------------
    주요 업무 개인별 지수 = wV·V + wE·E + wR·R  (V 업무량, E 전문성, R 책임·민원, 1~5점, 가중치 합 1)
      · 기본 가중치는 각 ⅓(동일 가중). 위원회가 스윙 가중법으로 정한 값이 있으면 그것을 고를 수 있다.
-     · 세 항목에 모두 답한 사람만 지수를 계산하고, 업무의 대표값은 그 지수의 중앙값. 완전 응답이 없으면 '산출 불가'.
-     · 결측은 0점으로 처리하지 않는다. 항목별 표시는 그 항목에 답한 모든 값을 쓴다.
+     · 업무 곤란도 점수 = wV·(업무량 평균) + wE·(전문성 평균) + wR·(책임·민원 평균). 항목 평균은 그 항목에 답한 모든 값.
+     · 대표값(중앙값)은 쓰지 않는다. 결측은 0점으로 처리하지 않고, 한 항목이라도 응답이 없으면 '산출 불가'.
+     · 부담 수준 = wV·(업무량 4~5점 비율) + wE·(…) + wR·(…) — 같은 가중치로 계산한 고부담 응답 비율.
    바쁜 시기는 곤란도에 넣지 않고, 시기별 선택 비율로 따로 보여 주며 교사별 마감 중첩표에 쓴다.
    기타 업무는 종합 곤란도 원점수의 분포로 기타 업무끼리만 비교한다(주요 업무와 통합 서열을 만들지 않음).
    ========================================================= */
@@ -527,10 +528,12 @@ function summaryRow(uid){
   const h = R.summary.head, row = R.summary.rows.find(x => x[0] === uid);
   return name => { const i = h.indexOf(name); return !row || i < 0 ? null : row[i]; };
 }
-/** 가중치 W로 주요 업무의 대표값(완전 응답 지수의 중앙값)만 빠르게 계산 — 가중치별 순위 비교용 */
+/** 가중 점수: 항목 평균에 가중치를 곱해 더한다. 한 항목이라도 평균이 없으면 null */
+const weighted = (items, W, key = 'mean') => IDX.every(c => items[c.id] && items[c.id][key] != null) ? IDX.reduce((a, c) => a + W[c.id] * items[c.id][key], 0) : null;
+/** 가중치 W로 주요 업무 점수만 빠르게 계산 — 가중치별 순위 비교용 */
 function majorScores(W){
-  const V = R.vectors || {}, out = {};
-  units.filter(u => u.major && V[u.id]).forEach(u => { const ix = V[u.id].map(v => majorIndex(v, W)).filter(x => x != null); out[u.id] = {v: median(ix), t: avgOf(ix)}; });
+  const out = {}, E = CACHE && CACHE.R === R ? CACHE : null;
+  units.filter(u => u.major).forEach(u => { const x = E ? E.units[u.id] : null; const v = x ? weighted(x.items, W) : null; out[u.id] = {v, t: v}; });
   return out;
 }
 function engine(){
@@ -565,23 +568,34 @@ function engine(){
         x.items.c0 = itemStat(vec.map(v => v.s.c0).filter(v => v != null).map(Number));
         x.idx = x.items.c0.vals;
       }
-    } else x.idx = [];
+    } else {
+      // 예전 결과(사람별 묶음 없음): 응답 시트 요약의 항목 평균으로 가중 점수만 계산
+      x.idx = [];
+      const crit = id => (R.criteria || []).find(c => c.id === id), avg = id => { const c = crit(id), v = c ? get(c.name + ' 평균') : null; return v === '' || v == null ? null : +v; }, n0 = +get('응답자 수') || 0;
+      if (u.major) IDX.forEach(c => { const m = avg(c.id); if (m != null) x.items[c.id] = {vals: [], n: n0, mean: m, med: null, top: null, low: null, dist: [0, 0, 0, 0, 0]}; });
+      else { const m = avg('c0'); if (m != null) x.items.c0 = {vals: [], n: n0, mean: m, med: null, top: null, low: null, dist: [0, 0, 0, 0, 0]}; }
+    }
     const st = itemStat(x.idx);
-    Object.assign(x, {score: st.med, mean: st.mean, n: st.n, top: st.top, low: st.low, dist: st.dist, st: describe(x.idx)});
+    // 점수와 부담 수준은 가중치 계산으로만: 주요 = Σ w × 항목 평균, 기타 = 종합 곤란도 평균
+    const sc = u.major ? weighted(x.items, E.W) : x.items.c0?.mean ?? null;
+    const top = u.major ? weighted(x.items, E.W, 'top') : x.items.c0?.top ?? null;
+    const low = u.major ? weighted(x.items, E.W, 'low') : x.items.c0?.low ?? null;
+    Object.assign(x, {score: sc, mean: sc, n: u.major ? Math.min(...IDX.map(c => x.items[c.id]?.n ?? 0)) : (x.items.c0?.n ?? 0), nIdx: st.n, top, low, dist: st.dist, st: describe(x.idx)});
     x.sd = x.st.n > 1 ? x.st.sd : 0;
+    x.formula = u.major && sc != null ? IDX.map(c => `${c.name} ${fmt(x.items[c.id].mean)} × ${fmt(E.W[c.id] * 100, 1)}%`).join(' + ') + ` = ${fmt(sc)}` : sc != null ? `종합 곤란도 평균 ${fmt(sc)}` : '';
     E.units[u.id] = x;
   });
   // 유형 안 순위(동점 같은 순위)
   E.rank = {};
   ['major', 'other'].forEach(t => Object.assign(E.rank, rankMap(units.filter(u => (t === 'major') === !!u.major).map(u => ({id: u.id, v: E.units[u.id].score, t: E.units[u.id].mean})))));
-  E.rankEq = rankMap(units.filter(u => u.major).map(u => { const ix = E.units[u.id].idxEq || []; return {id: u.id, v: median(ix), t: avgOf(ix)}; }));
+  E.rankEq = rankMap(units.filter(u => u.major).map(u => { const v = weighted(E.units[u.id].items, EQUAL_W); return {id: u.id, v, t: v}; }));
   CACHE = E;
   return E;
 }
 function resultOf(uid){
   if (!R) return null;
   const x = engine().units[uid];
-  return x && x.n ? x : null;
+  return x && x.score != null ? x : null;
 }
 /** 같은 유형 안 위치(상위·중위·하위 ⅓). 예전 3.5·2.75 경계값은 쓰지 않는다 */
 function tierOfUnit(uid){
@@ -590,13 +604,13 @@ function tierOfUnit(uid){
   const n = units.filter(x => !!x.major === !!u.major && E.units[x.id].score != null).length, k = E.rank[uid];
   return k <= Math.ceil(n / 3) ? 'hi' : k > Math.floor(n * 2 / 3) ? 'lo' : 'mid';
 }
-/* 부담 수준 4단계: 4점 이상 응답 비율로 정한다(중앙값은 3~4점에 몰려 색 구분이 어렵기 때문).
+/* 부담 수준 4단계: 같은 가중치로 계산한 4~5점 응답 비율(주요 업무 = Σ 가중치 × 항목별 4~5점 비율, 기타 업무 = 4~5점 비율).
    색은 붉은 계열 순차형(낮음 회청 → 매우 높음 진한 빨강), 항상 글자(수준 이름)와 함께 쓴다. */
 const LEVELS = [
-  {k:4, name:'매우 높음', min:0.7, rule:'4점 이상 70% 이상', bar:'#b91c1c', bg:'#fde8e8', fg:'#7f1d1d'},
-  {k:3, name:'높음',      min:0.5, rule:'4점 이상 50~70%',   bar:'#ea580c', bg:'#ffeedd', fg:'#7c2d12'},
-  {k:2, name:'보통',      min:0.3, rule:'4점 이상 30~50%',   bar:'#d4a017', bg:'#fdf6dc', fg:'#6b4e00'},
-  {k:1, name:'낮음',      min:0,   rule:'4점 이상 30% 미만', bar:'#8796ab', bg:'#f1f4f8', fg:'#334155'}
+  {k:4, name:'매우 높음', min:0.7, rule:'4~5점 응답 70% 이상', bar:'#b91c1c', bg:'#fde8e8', fg:'#7f1d1d'},
+  {k:3, name:'높음',      min:0.5, rule:'4~5점 응답 50~70%',   bar:'#ea580c', bg:'#ffeedd', fg:'#7c2d12'},
+  {k:2, name:'보통',      min:0.3, rule:'4~5점 응답 30~50%',   bar:'#d4a017', bg:'#fdf6dc', fg:'#6b4e00'},
+  {k:1, name:'낮음',      min:0,   rule:'4~5점 응답 30% 미만', bar:'#8796ab', bg:'#f1f4f8', fg:'#334155'}
 ];
 function levelOf(uid){ const r = resultOf(uid); if (!r || r.top == null || r.score == null) return null; return LEVELS.find(L => r.top >= L.min - 1e-9); }
 const levelLegend = () => `<div class="lg">${LEVELS.map(L => `<span><i style="background:${L.bar}"></i>부담 ${L.name} <span class="muted">(${L.rule})</span></span>`).join('')}</div>`;
@@ -701,12 +715,12 @@ function distBar(dist, n, opt = {}){
   return `<div class="dist${opt.big ? ' big' : ''}" role="img" aria-label="응답 분포">${dist.map((c, i) => c ? `<span style="flex:${c};background:${LK[i]}" data-tip="${LK_NAME[i]}: ${c}명 (${Math.round(c / n * 100)}%)">${opt.big && c / n >= 0.12 ? `<b style="color:${inkOn(LK[i])}">${Math.round(c / n * 100)}%</b>` : ''}</span>` : '').join('')}</div>`;
 }
 const distLegend = () => `<div class="lg">${LK.map((c, i) => `<span><i style="background:${c}"></i>${LK_NAME[i]}${i === 0 ? ' 낮음' : i === 4 ? ' 높음' : ''}</span>`).join('')}</div>`;
-/** 세 요소 중앙값 작은 막대 */
+/** 세 요소 평균 작은 막대 */
 function itemTriplet(r){
   if (!r.items.c1) return '';
-  return `<div class="trip">${IDX.map(c => { const it = r.items[c.id]; return `<div data-tip="${c.name}: 중앙값 ${fmt(it.med, 1)} · 4~5점 ${pct(it.top)} · 유효 ${it.n}명"><span class="k">${c.name}</span><span class="b"><i style="width:${it.med != null ? (it.med - 1) / 4 * 100 : 0}%;background:${CCOL[c.id]}"></i></span><span class="v">${fmt(it.med, 1)}</span></div>`; }).join('')}</div>`;
+  return `<div class="trip">${IDX.map(c => { const it = r.items[c.id]; return `<div data-tip="${c.name}: 평균 ${fmt(it.mean)} × 가중치 ${fmt(engine().W[c.id] * 100, 1)}% · 4~5점 ${pct(it.top)} · 유효 ${it.n}명"><span class="k">${c.name}</span><span class="b"><i style="width:${it.mean != null ? (it.mean - 1) / 4 * 100 : 0}%;background:${CCOL[c.id]}"></i></span><span class="v">${fmt(it.mean)}</span></div>`; }).join('')}</div>`;
 }
-/** 응답자별 지수 분포: 상자 수염 + 점 + 중앙값 */
+/** 응답자별 지수 분포: 상자 수염 + 점 + 평균선 */
 function boxSvg(rows, opt = {}){
   const W = 640, L = opt.label ? 150 : 14, Rr = 16, rowH = 46, top = 8, H = top + rows.length * rowH + 26;
   const x = v => L + (v - 1) / 4 * (W - L - Rr);
@@ -720,25 +734,25 @@ function boxSvg(rows, opt = {}){
     g += `<line x1="${x(wl)}" x2="${x(wh)}" y1="${cy}" y2="${cy}" stroke="#94a3b8" stroke-width="1.5"/>`;
     g += `<rect x="${x(s.q1)}" y="${cy - 11}" width="${Math.max(3, x(s.q3) - x(s.q1))}" height="22" rx="4" fill="${col}" fill-opacity=".16" stroke="${col}" stroke-width="1.5"/>`;
     r.xs.forEach((v, j) => { g += `<circle cx="${x(v)}" cy="${cy - 8 + ((j * 7919) % 17)}" r="3" fill="${col}" fill-opacity=".45"/>`; });
-    g += `<line x1="${x(s.med)}" x2="${x(s.med)}" y1="${cy - 13}" y2="${cy + 13}" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/>`;
-    g += `<rect x="${x(wl) - 6}" y="${cy - 16}" width="${x(wh) - x(wl) + 12}" height="32" fill="transparent" data-tip="${esc(r.label)} · 중앙값 ${fmt(s.med)} · 사분위 ${fmt(s.q1)}~${fmt(s.q3)} · ${s.n}명"/>`;
+    g += `<line x1="${x(s.mean)}" x2="${x(s.mean)}" y1="${cy - 13}" y2="${cy + 13}" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/>`;
+    g += `<rect x="${x(wl) - 6}" y="${cy - 16}" width="${x(wh) - x(wl) + 12}" height="32" fill="transparent" data-tip="${esc(r.label)} · 응답자별 분포 · 가운데 50% ${fmt(s.q1)}~${fmt(s.q3)} · ${s.n}명"/>`;
   });
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opt.aria || '응답 분포')}">${g}</svg>`;
 }
-/** 업무 특성 지도: x = 업무량 중앙값, y = 책임·민원 중앙값, 원 크기 = 전문성 중앙값(지터로 겹침 완화) */
+/** 업무 특성 지도: x = 업무량 평균, y = 책임·민원 평균, 원 크기 = 전문성 평균(지터로 겹침 완화) */
 function mapSvg(xs){
   const W = 760, H = 470, L = 52, Rr = 24, T = 18, B = 46;
   const sx = v => L + (v - 1) / 4 * (W - L - Rr), sy = v => H - B - (v - 1) / 4 * (H - B - T);
   let g = `<rect x="${sx(3)}" y="${T}" width="${sx(5) - sx(3)}" height="${sy(3) - T}" fill="#fdecec" rx="6"/>`;
   for (let v = 1; v <= 5; v++) g += `<line x1="${sx(v)}" x2="${sx(v)}" y1="${T}" y2="${H - B}" stroke="#e8ebf0"/><line x1="${L}" x2="${W - Rr}" y1="${sy(v)}" y2="${sy(v)}" stroke="#e8ebf0"/><text x="${sx(v)}" y="${H - B + 18}" font-size="12" text-anchor="middle" fill="#64748b">${v}</text><text x="${L - 10}" y="${sy(v) + 4}" font-size="12" text-anchor="end" fill="#64748b">${v}</text>`;
-  g += `<text x="${(L + W - Rr) / 2}" y="${H - 8}" font-size="13" font-weight="700" text-anchor="middle" fill="#334155">업무량 중앙값 →</text><text x="16" y="${(T + H - B) / 2}" font-size="13" font-weight="700" text-anchor="middle" fill="#334155" transform="rotate(-90 16 ${(T + H - B) / 2})">책임·민원 중앙값 →</text>`;
+  g += `<text x="${(L + W - Rr) / 2}" y="${H - 8}" font-size="13" font-weight="700" text-anchor="middle" fill="#334155">업무량 평균 →</text><text x="16" y="${(T + H - B) / 2}" font-size="13" font-weight="700" text-anchor="middle" fill="#334155" transform="rotate(-90 16 ${(T + H - B) / 2})">책임·민원 평균 →</text>`;
   g += `<text x="${sx(5) - 10}" y="${T + 20}" font-size="12.5" font-weight="700" text-anchor="end" fill="#b42318">업무량·책임 모두 높음</text>`;
   const seen = {};
   xs.forEach((x, i) => {
-    const a = x.r.items.c1?.med, b = x.r.items.c3?.med, e = x.r.items.c2?.med; if (a == null || b == null) return;
+    const a = x.r.items.c1?.mean, b = x.r.items.c3?.mean, e = x.r.items.c2?.mean; if (a == null || b == null) return;
     const key = a + '|' + b, k = seen[key] = (seen[key] || 0) + 1, ang = k * 2.4, jr = k > 1 ? 9 * Math.sqrt(k - 1) : 0;
     const cx = sx(a) + jr * Math.cos(ang), cy = sy(b) + jr * Math.sin(ang), rad = 6 + 7 * ((e ?? 1) - 1) / 4;
-    g += `<g data-unit="${x.u.id}" style="cursor:pointer" data-tip="${esc(x.u.name)} · 업무량 ${fmt(a, 1)} · 전문성 ${fmt(e, 1)} · 책임·민원 ${fmt(b, 1)} · 지수 ${fmt(x.r.score)}"><circle cx="${cx}" cy="${cy}" r="${rad + 6}" fill="transparent"/><circle cx="${cx}" cy="${cy}" r="${rad}" fill="#2a78d6" fill-opacity=".78" stroke="#fff" stroke-width="2"/></g>`;
+    g += `<g data-unit="${x.u.id}" style="cursor:pointer" data-tip="${esc(x.u.name)} · 업무량 ${fmt(a)} · 전문성 ${fmt(e)} · 책임·민원 ${fmt(b)} · 곤란도 점수 ${fmt(x.r.score)}"><circle cx="${cx}" cy="${cy}" r="${rad + 6}" fill="transparent"/><circle cx="${cx}" cy="${cy}" r="${rad}" fill="#2a78d6" fill-opacity=".78" stroke="#fff" stroke-width="2"/></g>`;
     if (i < 6) g += `<text x="${cx + rad + 4}" y="${cy + 4}" font-size="12" fill="#0f172a" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(short(x.u.name, 12))}</text>`;
   });
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="업무 특성 지도">${g}</svg>`;
@@ -869,7 +883,7 @@ function legacyNotice(){
   const how = R.demo ? '예전 버전에서 만든 <b>예시 데이터</b>입니다. <b>결과 불러오기 &gt; 예시 데이터로 연습</b>을 다시 누르세요.'
     : R.file ? '예전 버전에서 저장한 <b>결과 파일</b>입니다. 응답 서버에서 결과를 다시 받아 주세요.'
     : '<b>결과 새로 고침</b>을 눌러 응답 서버에서 다시 받아 주세요.';
-  return `<div class="notice warn">이 결과에는 사람별 항목 응답 묶음이 없어 개인별 지수를 계산할 수 없습니다. 기존 집계값으로 중앙값을 역산하지 않고 대표값을 <b>산출 불가</b>로 표시합니다. ${how}</div>`;
+  return `<div class="notice warn">이 결과에는 사람별 항목 응답 묶음이 없어 곤란도 점수는 응답 시트 요약의 항목 평균으로만 계산했고, <b>응답 분포·부담 수준·바쁜 시기는 표시할 수 없습니다</b>. ${how}</div>`;
 }
 /* ---------- 결과 분석 ---------- */
 const KINDS = [['major', '주요 업무 · 세 요소 지수'], ['other', '기타 업무 · 종합 곤란도']];
@@ -887,7 +901,7 @@ function viewAnalysis(){
   const split = sc.filter(x => x.r.sd >= 1).length, minN = sc.length ? Math.min(...sc.map(x => x.r.n)) : 0;
   const head = `${legacyNotice()}
     <div class="toolbar"><div class="seg big" role="tablist" aria-label="업무 유형">${KINDS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${kind === k}" class="${kind === k ? 'on' : ''}" data-kind="${k}">${l}</button>`).join('')}</div>
-      <span class="muted small">${kind === 'major' ? `지수 = ${IDX.map(c => `${c.name} ${Math.round(E.W[c.id] * 1000) / 10}%`).join(' + ')} · 세 항목에 모두 답한 사람의 중앙값` : '종합 곤란도 원점수의 중앙값 · 기타 업무끼리만 비교'}</span></div>
+      <span class="muted small">${kind === 'major' ? `곤란도 점수 = ${IDX.map(c => `${c.name} 평균 × ${Math.round(E.W[c.id] * 1000) / 10}%`).join(' + ')}` : '곤란도 점수 = 종합 곤란도 평균 · 기타 업무끼리만 비교'}</span></div>
     <div class="kpis">
       <div class="kpi"><span class="kl">제출 인원</span><b>${R.summary.submissions}<small>명</small></b><span class="ks">가장 적은 유효 응답 ${minN}명</span></div>
       ${LEVELS.map(L => `<button type="button" class="kpi lv" style="--lb:${L.bar};--lbg:${L.bg};--lfg:${L.fg}" data-lvf="${L.k}" aria-pressed="${levelFilter === L.k}" ${levelFilter === L.k ? 'data-on="1"' : ''}>
@@ -913,7 +927,7 @@ function secRank(K){
     return `<tr class="click lvrow" style="${lvStyle(u.id)}" data-unit="${u.id}" tabindex="0" role="button" aria-label="${esc(u.name)} 자세히 보기">
       <td class="no">${s != null ? E.rank[u.id] : '–'}</td>
       <td class="ck"><input type="checkbox" data-cmp="${u.id}" ${cmp.has(u.id) ? 'checked' : ''} ${!cmp.has(u.id) && cmp.size >= 3 ? 'disabled' : ''} aria-label="${esc(u.name)} 비교에 넣기" data-tip="비교에 넣기(같은 유형 2~3개)"></td>
-      <td class="nm"><b>${esc(u.name)}</b><div class="small muted">${dept26(u)} · ${K.k === 'major' ? `완전 응답 ${r.n}명` : `유효 응답 ${r.n}명`}</div></td>
+      <td class="nm"><b>${esc(u.name)}</b><div class="small muted">${dept26(u)} · 응답 ${r.n}명</div></td>
       <td class="val">${s != null ? pill(s, u.id) : '<span class="muted small">산출 불가</span>'}</td>
       <td class="lvc">${lvBadge(u.id)}</td>
       <td class="dcol">${distBar(r.dist, r.n, {big: true})}</td>
@@ -924,8 +938,8 @@ function secRank(K){
       <div class="chipset" role="group" aria-label="부담 수준으로 거르기"><button type="button" class="fchip ${levelFilter ? '' : 'on'}" data-lvf="0">전체 ${K.scored.length}</button>${LEVELS.map(L => `<button type="button" class="fchip ${levelFilter === L.k ? 'on' : ''}" style="--lb:${L.bar}" data-lvf="${L.k}"><i class="lvdot"></i>${L.name}</button>`).join('')}</div></div>
     ${levelStrip(K)}
     <div class="legend-row">${levelLegend()}${distLegend()}</div>
-    <div class="tbl-wrap"><table class="rank"><thead><tr><th class="no">순위</th><th></th><th>업무</th><th>대표값</th><th>부담 수준</th><th>응답 분포(1~5점)</th>${K.k === 'major' ? '<th>세 요소 중앙값</th>' : ''}<th>특징</th></tr></thead><tbody>${rows || `<tr><td colspan="8" class="muted">해당 수준의 업무가 없습니다.</td></tr>`}</tbody></table></div>
-    <p class="muted small">대표값 = ${K.k === 'major' ? '세 항목에 모두 답한 사람의 지수' : '종합 곤란도'} 중앙값, 동점은 같은 순위. 부담 수준과 줄 색 = 4점 이상 응답 비율. 줄을 누르거나 Enter를 누르면 자세히, 왼쪽 칸으로 2~3개를 비교합니다.</p></div>
+    <div class="tbl-wrap"><table class="rank"><thead><tr><th class="no">순위</th><th></th><th>업무</th><th>곤란도 점수</th><th>부담 수준</th><th>응답 분포(1~5점)</th>${K.k === 'major' ? '<th>세 요소 평균</th>' : ''}<th>특징</th></tr></thead><tbody>${rows || `<tr><td colspan="8" class="muted">해당 수준의 업무가 없습니다.</td></tr>`}</tbody></table></div>
+    <p class="muted small">곤란도 점수 = ${K.k === 'major' ? '세 요소 평균 × 가중치의 합' : '종합 곤란도 평균'}(점수에 마우스를 올리면 계산식이 나옵니다). 부담 수준과 줄 색 = ${K.k === 'major' ? '세 요소의 4~5점 응답 비율 × 같은 가중치의 합' : '4~5점 응답 비율'}. 줄을 누르거나 Enter를 누르면 자세히, 왼쪽 칸으로 2~3개를 비교합니다.</p></div>
     ${cmp.size ? `<div class="cmpbar"><span>비교할 업무 ${cmp.size}개: ${[...cmp].map(id => esc(unitById(id)?.name)).join(', ')}</span><span class="sp"></span>
       <button type="button" class="btn sm ghost" data-act="cmp-clear">비우기</button>
       <button type="button" class="btn sm primary" data-act="cmp-open" ${cmp.size < 2 ? 'disabled' : ''}>${cmp.size < 2 ? '하나 더 고르세요' : '비교하기'}</button></div>` : ''}`;
@@ -935,14 +949,14 @@ function ucard(x){
   return `<button type="button" class="ucard2" style="${lvStyle(u.id)}" data-unit="${u.id}" aria-label="${esc(u.name)} 자세히 보기">
     <div class="t"><span class="nm">${esc(u.name)}</span>${r.score != null ? pill(r.score, u.id) : '<span class="muted small">산출 불가</span>'}</div>
     ${distBar(r.dist, r.n)}
-    <div class="ft">${lvBadge(u.id)}<span>${r.score != null ? `${E.rank[u.id]}위 · 4점 이상 ${pct(r.top)}` : ''}</span><span class="sp"></span>${featIcons(u.id)}</div></button>`;
+    <div class="ft">${lvBadge(u.id)}<span>${r.score != null ? `${E.rank[u.id]}위 · 4~5점 ${pct(r.top)}` : ''}</span><span class="sp"></span>${featIcons(u.id)}</div></button>`;
 }
 function secDept(K){
   return `<div class="legend-row" style="margin-bottom:10px">${levelLegend()}</div>
   <div class="cols">${DEPT26.map((d, i) => {
     const xs = K.list.filter(x => dept26(x.u) === d), sc = xs.filter(x => x.r.score != null);
     return `<div class="col" style="--c:${DCOL[i]};--cs:${DSOFT[i]}"><div class="col-h"><h3>${d}${d === '교육연구정보부' ? ' <span class="small muted">(2027 폐지)</span>' : ''}</h3>
-      <div class="sub">${K.label} ${xs.length}개 · 대표값 평균 <b>${fmt(sc.length ? avgOf(sc.map(x => x.r.score)) : null)}</b></div>
+      <div class="sub">${K.label} ${xs.length}개 · 곤란도 점수 평균 <b>${fmt(sc.length ? avgOf(sc.map(x => x.r.score)) : null)}</b></div>
       <div class="mini-strip">${LEVELS.map(L => { const c = sc.filter(x => levelOf(x.u.id)?.k === L.k).length; return c ? `<span style="flex:${c};background:${L.bar}" data-tip="부담 ${L.name} ${c}개"></span>` : ''; }).join('')}</div></div>
       <div class="col-b">${xs.map(ucard).join('') || '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
   }).join('')}</div>`;
@@ -960,16 +974,16 @@ function secFeat(K){
     return `<tr class="click lvrow" style="${lvStyle(x.u.id)}" data-unit="${x.u.id}" tabindex="0" role="button"><td class="nm">${esc(x.u.name)}</td><td class="num">${pill(x.r.score, x.u.id)}</td>${mf.map(f => `<td class="m">${has.has(f.k) ? `<span class="ico">${f.ico}</span>` : '<span class="dotx">·</span>'}</td>`).join('')}</tr>`; }).join('');
   return `<p class="muted">점수 경계값 대신 <b>응답 분포</b>(4~5점 응답이 과반인지 등)로 특징을 정했습니다. 한 업무가 여러 특징에 들어갈 수 있습니다.</p>
     <div class="fgrid">${cards}</div>
-    <div class="card" style="margin-top:14px"><div class="card-h"><h2>업무별 특징 표</h2>${levelLegend()}</div><div class="tbl-wrap"><table class="matrix"><thead><tr><th>업무</th><th class="num">대표값</th>${mf.map(f => `<th class="v" data-tip="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</th>`).join('')}</tr></thead><tbody>${matrix}</tbody></table></div></div>`;
+    <div class="card" style="margin-top:14px"><div class="card-h"><h2>업무별 특징 표</h2>${levelLegend()}</div><div class="tbl-wrap"><table class="matrix"><thead><tr><th>업무</th><th class="num">곤란도 점수</th>${mf.map(f => `<th class="v" data-tip="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</th>`).join('')}</tr></thead><tbody>${matrix}</tbody></table></div></div>`;
 }
 
 /* ---------- 한눈에 보기 ---------- */
 function heatItems(xs){
-  const cell = (v, top, tip) => v == null ? '<td class="hm">–</td>' : `<td class="hm" style="background:${seq(SEQ_B, top ?? 0)};color:${inkOn(seq(SEQ_B, top ?? 0))}" data-tip="${esc(tip)}"><b>${pct(top)}</b><small>중앙값 ${fmt(v, 1)}</small></td>`;
+  const cell = (v, top, tip) => v == null ? '<td class="hm">–</td>' : `<td class="hm" style="background:${seq(SEQ_B, top ?? 0)};color:${inkOn(seq(SEQ_B, top ?? 0))}" data-tip="${esc(tip)}"><b>${pct(top)}</b><small>평균 ${fmt(v)}</small></td>`;
   return `<div class="tbl-wrap"><table class="heat"><thead><tr><th>주요 업무</th>${IDX.map(c => `<th><i class="sw" style="background:${CCOL[c.id]}"></i>${c.name}</th>`).join('')}<th>지수</th></tr></thead><tbody>
-    ${xs.map(x => `<tr class="click" data-unit="${x.u.id}"><td class="nm">${esc(x.u.name)}</td>${IDX.map(c => { const it = x.r.items[c.id]; return cell(it.med, it.top, `${x.u.name} · ${c.name} 중앙값 ${fmt(it.med, 1)} · 4~5점 ${pct(it.top)} · 유효 ${it.n}명`); }).join('')}${cell(x.r.score, x.r.top, `${x.u.name} · 지수 중앙값 ${fmt(x.r.score)} · 4점 이상 ${pct(x.r.top)} · 완전 응답 ${x.r.n}명`)}</tr>`).join('')}
+    ${xs.map(x => `<tr class="click" data-unit="${x.u.id}"><td class="nm">${esc(x.u.name)}</td>${IDX.map(c => { const it = x.r.items[c.id]; return cell(it.mean, it.top, `${x.u.name} · ${c.name} 평균 ${fmt(it.mean)} · 4~5점 ${pct(it.top)} · 유효 ${it.n}명`); }).join('')}${cell(x.r.score, x.r.top, `${x.u.name} · 곤란도 점수 ${x.r.formula} · 가중 4~5점 비율 ${pct(x.r.top)}`)}</tr>`).join('')}
     </tbody></table></div>
-    <div class="lg seqlg"><span>0%</span>${SEQ_B.map(c => `<i style="background:${c}"></i>`).join('')}<span>100%</span><span class="muted">· 색과 큰 숫자 = 4~5점(지수는 4점 이상) 응답 비율, 작은 숫자 = 중앙값</span></div>`;
+    <div class="lg seqlg"><span>0%</span>${SEQ_B.map(c => `<i style="background:${c}"></i>`).join('')}<span>100%</span><span class="muted">· 색과 큰 숫자 = 4~5점 응답 비율(오른쪽 칸은 세 요소 비율 × 가중치의 합), 작은 숫자 = 평균(오른쪽 칸은 곤란도 점수)</span></div>`;
 }
 function heatPeriods(xs){
   return `<div class="tbl-wrap"><table class="heat"><thead><tr><th>주요 업무</th>${PERIODS.map(p => `<th>${esc(p)}${SEM.includes(p) ? '' : '<br><small>방학</small>'}</th>`).join('')}<th>없음</th><th>유효</th></tr></thead><tbody>
@@ -1005,23 +1019,24 @@ function spearman(a, b, ids){ const n = ids.length; if (n < 3) return null; retu
 /** 제안서 §5의 적용 전 확인 사례를 합성 자료로 바로 시험한다 */
 function selfChecks(){
   const v = (a, b, c, p = []) => ({s: {c1: a, c2: b, c3: c, c4: p.length || 1}, p});
-  const idx = (vs, W) => vs.map(x => majorIndex(x, W)).filter(x => x != null);
+  const wsc = (vs, W) => weighted(Object.fromEntries(IDX.map(c => [c.id, itemStat(vs.map(x => x.s[c.id]).filter(x => x != null))])), W);
   const cw = {c1: 0.5, c2: 0.2, c3: 0.3};
   const all5 = [v(5, 5, 5), v(5, 5, 5), v(5, 5, 5)];
   const A = [v(3, 4, 2, ['1학기 초']), v(4, 4, 3, ['1학기 초', '2학기 말'])], B = [v(3, 4, 2, SEM.slice(0, 5)), v(4, 4, 3)];
   const part = [v(4, 3, null), v(5, 5, 5), v(2, null, 3)];
   const third = normW({c1: 100, c2: 100, c3: 100});
   const units3 = [{id: 'a', vs: [v(5, 1, 3), v(4, 2, 3)]}, {id: 'b', vs: [v(2, 5, 4), v(3, 4, 4)]}, {id: 'c', vs: [v(3, 3, 3), v(3, 3, 2)]}];
-  const rk = W => rankMap(units3.map(u => ({id: u.id, v: median(idx(u.vs, W)), t: avgOf(idx(u.vs, W))})));
+  const rk = W => rankMap(units3.map(u => ({id: u.id, v: wsc(u.vs, W), t: wsc(u.vs, W)})));
   const rkEq = rk(EQUAL_W), rkThird = rk(third);
   const ties = rankMap([{id: 'x', v: 3.5}, {id: 'y', v: 3.5}, {id: 'z', v: 3}]);
   return [
-    ['모든 응답자의 세 점수가 5점이면 동일·위원회 가중 모두 대표값 5점', median(idx(all5, EQUAL_W)) === 5 && Math.abs(median(idx(all5, cw)) - 5) < EPS],
-    ['세 점수가 같고 바쁜 시기 수만 다르면 대표값이 같음', Math.abs(median(idx(A, EQUAL_W)) - median(idx(B, EQUAL_W))) < EPS],
+    ['모든 응답자의 세 점수가 5점이면 동일·위원회 가중 모두 곤란도 점수 5점', Math.abs(wsc(all5, EQUAL_W) - 5) < EPS && Math.abs(wsc(all5, cw) - 5) < EPS],
+    ['세 점수가 같고 바쁜 시기 수만 다르면 곤란도 점수가 같음', Math.abs(wsc(A, EQUAL_W) - wsc(B, EQUAL_W)) < EPS],
+    ['점수 = 세 요소 평균 × 가중치의 합(계산 예: 4·3·5 평균, 50·20·30%)', Math.abs(wsc([v(4, 3, 5)], cw) - (4 * .5 + 3 * .2 + 5 * .3)) < EPS],
     ['위원회 가중치가 각 ⅓이면 동일 가중과 순위가 같음', ['a', 'b', 'c'].every(k => rkEq[k] === rkThird[k])],
-    ['일부 항목이 빠지면 완전 응답 인원과 항목별 유효 인원을 따로 셈', idx(part, EQUAL_W).length === 1 && itemStat([4, 5, 2]).n === 3 && itemStat([3, 5]).n === 2],
+    ['일부 항목이 빠지면 그 항목만 빼고 평균(항목별 유효 인원을 따로 셈)', Math.abs(wsc(part, EQUAL_W) - ((11 / 3 + 4 + 4) / 3)) < EPS && itemStat([4, 5, 2]).n === 3 && itemStat([3, 5]).n === 2],
     ['동점은 같은 순위(1, 1, 3)', ties.x === 1 && ties.y === 1 && ties.z === 3],
-    ['결측을 0점으로 처리하지 않음', majorIndex(v(5, null, 5), EQUAL_W) === null]
+    ['결측을 0점으로 처리하지 않음(빠진 항목이 점수를 낮추지 않음)', Math.abs(wsc([v(5, null, 5), v(5, 5, 5)], EQUAL_W) - 5) < EPS]
   ];
 }
 function viewCalc(){
@@ -1056,10 +1071,10 @@ function viewCalc(){
   <div class="card"><div class="card-h"><h2>계산 방법</h2><button type="button" class="btn sm" data-act="export-analysis">신규 분석표 내보내기(CSV)</button></div>
     <ol class="steps">
       <li><b>주요 업무 개인별 지수</b> = <code>wV × 업무량 + wE × 전문성 + wR × 책임·민원</code> (각 1~5점, 가중치 합 1). 기본은 각 ⅓(동일 가중)입니다.</li>
-      <li><b>대표값</b> = 세 항목에 <b>모두 답한 사람</b>의 지수 <b>중앙값</b>. 완전 응답이 없으면 '산출 불가'. 결측은 0점으로 처리하지 않습니다.</li>
-      <li><b>세부 항목</b>은 그 항목에 답한 모든 값으로 중앙값과 <b>4~5점 인원 / 유효 응답 인원</b>을 표시합니다.</li>
+      <li><b>곤란도 점수</b> = <code>업무량 평균 × wV + 전문성 평균 × wE + 책임·민원 평균 × wR</code>. 각 평균은 그 항목에 답한 모든 값입니다. <b>대표값(중앙값)은 쓰지 않고 가중치 계산으로만</b> 점수를 냅니다. 결측은 0점으로 처리하지 않고, 한 항목이라도 응답이 없으면 '산출 불가'.</li>
+      <li><b>부담 수준(색)</b> = 같은 가중치로 계산한 <b>4~5점 응답 비율</b>(세 요소의 4~5점 비율 × 가중치의 합): 70% 이상 매우 높음, 50% 이상 높음, 30% 이상 보통, 그 밖 낮음.</li>
       <li><b>바쁜 시기는 곤란도에 넣지 않습니다.</b> 시기별 선택 비율 = 그 시기를 고른 인원 ÷ 시기 문항 유효 응답 인원('몰리는 시기 없음' 포함, 무응답 제외). '없음'과 특정 시기를 함께 고른 응답은 불일치로 셉니다. 교사별 마감 중첩표에 씁니다.</li>
-      <li><b>기타 업무</b>는 종합 곤란도 원점수의 중앙값·1~5점별 인원으로 기타 업무끼리만 비교하고, 주요 업무와 통합 서열을 만들지 않습니다.</li>
+      <li><b>기타 업무</b>는 곤란도 점수 = 종합 곤란도 평균(한 항목이라 가중치 1)으로 기타 업무끼리만 비교하고, 주요 업무와 통합 서열을 만들지 않습니다.</li>
       <li><b>순위</b>는 같은 유형 안에서 매기고 동점은 같은 순위입니다. 반올림은 화면 표시에만 씁니다. 예전 3.5·2.75 등급 경계는 쓰지 않고, 같은 유형 안 위치(상위·중위·하위 ⅓)와 응답 분포(4~5점 과반 등)로 표시합니다.</li>
     </ol></div>
   <div class="card"><h2>항목 가중치</h2>
@@ -1085,7 +1100,7 @@ function viewCalc(){
       <p class="muted small">실제 응답을 다시 분석하기 전에는 변화 폭을 확정하지 않습니다.</p>` : '<p class="muted">비교할 가중치가 없습니다.</p>'}</div>
   <div class="card"><h2>기존 산출 결과와 비교</h2>
     <p class="muted small">기존 산출 결과 = 응답 시트 '요약'의 점수(기존 설정값 35·20·30·15 — <b>미합의</b>, 시기 포함, 절사평균, 주요·기타 통합 서열). 기존 결과는 바꾸지 않고 나란히 보여 줍니다.</p>
-    <div class="tbl-wrap"><table><thead><tr><th>업무</th><th></th><th class="num">기존 점수</th><th class="num">기존 순위(전체)</th><th class="num">신규 대표값</th><th class="num">신규 순위(유형 안)</th><th class="num">신규 산출 인원</th></tr></thead><tbody>${cmpRows}</tbody></table></div></div>
+    <div class="tbl-wrap"><table><thead><tr><th>업무</th><th></th><th class="num">기존 점수</th><th class="num">기존 순위(전체)</th><th class="num">신규 곤란도 점수</th><th class="num">신규 순위(유형 안)</th><th class="num">신규 산출 인원</th></tr></thead><tbody>${cmpRows}</tbody></table></div></div>
   <div class="card"><h2>적용 전 확인 사례</h2><ul class="checks">${checks.map(([t, ok]) => `<li class="${ok ? 'ok' : 'no'}">${ok ? '✓' : '✗'} ${esc(t)}</li>`).join('')}</ul>
     <p class="muted small">원본 응답과 기존 결과는 읽기만 하므로 분석 전후 같습니다. 내보낸 분석표에는 산식·가중치·집계 기준·분석일이 함께 적힙니다.</p></div>
   <div class="card"><h2>참고 근거</h2><ul class="small refs">
@@ -1102,16 +1117,16 @@ function exportAnalysis(){
     ['신규 분석표', '2027학년도 업무분장 곤란도'],
     ['분석일', new Date().toLocaleString('ko-KR')],
     ['자료', R.demo ? '예시 데이터' : R.file ? '결과 파일' : '응답 서버'],
-    ['산식(주요 업무)', `개인별 지수 = ${IDX.map(c => `${fmt(E.W[c.id], 4)}×${c.name}`).join(' + ')} · 대표값 = 세 항목 모두 답한 사람 지수의 중앙값`],
+    ['산식(주요 업무)', `곤란도 점수 = ${IDX.map(c => `${fmt(E.W[c.id], 4)}×${c.name} 평균`).join(' + ')} · 부담 수준 = 같은 가중치 × 항목별 4~5점 비율`],
     ['가중치', `${(W_METHODS.find(m => m.k === E.wMode) || {}).name}${E.wMode === 'committee' && cw ? ` · 위원 ${cw.n}명 · 채택일 ${S.committee.date || '미기록'}` : ''}`],
-    ['기타 업무', '종합 곤란도 원점수 중앙값 · 기타 업무끼리만 비교'],
+    ['기타 업무', '곤란도 점수 = 종합 곤란도 평균 · 기타 업무끼리만 비교'],
     ['시기', '곤란도에 넣지 않음 · 선택 비율 = 선택 인원 ÷ 시기 문항 유효 응답'],
     []
   ];
-  const head = ['유형', '업무', '2026 부서', '대표값(중앙값)', '평균', '산출 인원', '4~5점 비율', '유형 안 순위', ...IDX.flatMap(c => [`${c.name} 중앙값`, `${c.name} 4~5점 비율`, `${c.name} 유효`]), ...PERIODS.map(p => `${p} 선택 비율`), '시기 유효', '없음', '시기 불일치', '기존 점수(미합의 설정)'];
+  const head = ['유형', '업무', '2026 부서', '곤란도 점수(가중)', '계산식', '최소 유효 인원', '가중 4~5점 비율', '유형 안 순위', ...IDX.flatMap(c => [`${c.name} 평균`, `${c.name} 4~5점 비율`, `${c.name} 유효`]), ...PERIODS.map(p => `${p} 선택 비율`), '시기 유효', '없음', '시기 불일치', '기존 점수(미합의 설정)'];
   const rows = units.map(u => { const r = E.units[u.id];
-    return [u.major ? '주요' : '기타', u.name, dept26(u), r.score != null ? r2(r.score) : '산출 불가', r.mean != null ? r2(r.mean) : '', r.n, r.top != null ? r2(r.top) : '', E.rank[u.id] ?? '',
-      ...IDX.flatMap(c => { const it = r.items[c.id]; return it ? [r2(it.med), r2(it.top), it.n] : ['', '', '']; }),
+    return [u.major ? '주요' : '기타', u.name, dept26(u), r.score != null ? r2(r.score) : '산출 불가', r.formula || '', r.n, r.top != null ? r2(r.top) : '', E.rank[u.id] ?? '',
+      ...IDX.flatMap(c => { const it = r.items[c.id]; return it ? [r2(it.mean), it.top != null ? r2(it.top) : '', it.n] : ['', '', '']; }),
       ...PERIODS.map(p => r.period ? r2(r.period.ratio[p]) : ''), r.period ? r.period.valid : '', r.period ? r.period.none : '', r.period ? r.period.bad : '', r.legacyScore ?? '']; });
   download(`신규_분석표_${new Date().toISOString().slice(0, 10)}.csv`, '﻿' + meta.concat([head], rows).map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 }
@@ -1120,23 +1135,23 @@ function exportAnalysis(){
 function unitDetail(uid){
   const u = unitById(uid), r = resultOf(uid), E = engine(), d = dept26(u);
   if (!r) return `<h2>${esc(u.name)}</h2>${legacyNotice() || '<p class="muted">아직 응답이 없습니다.</p>'}`;
-  const s = r.st, cms = (R.comments || []).filter(c => c.unit === uid), n = units.filter(x => !!x.major === !!u.major && E.units[x.id].score != null).length;
+  const cms = (R.comments || []).filter(c => c.unit === uid), n = units.filter(x => !!x.major === !!u.major && E.units[x.id].score != null).length;
   const LV = levelOf(uid);
   return `<div class="mhead" style="${lvStyle(uid)}"><h2>${esc(u.name)}</h2>${LV ? `<span class="lvb big" style="--lb:${LV.bar};--lbg:#fff;--lfg:${LV.fg}">부담 ${LV.name} · ${LV.rule}</span>` : ''}</div>
     <div class="row small"><span class="tag other">2026 ${d}</span><span class="tag ${u.major ? 'major' : 'other'}">${u.major ? '주요 업무 · 세 요소 지수' : '기타 업무 · 종합 곤란도'}</span>
       ${featsOf(uid).map(f => `<span class="tag other" data-tip="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</span>`).join('')}</div>
     <div class="tiles">
-      <div class="tile"><b>${r.score != null ? fmt(r.score) : '산출 불가'}</b><span>대표값(중앙값)</span></div>
+      <div class="tile"><b>${r.score != null ? fmt(r.score) : '산출 불가'}</b><span>곤란도 점수(가중 계산)</span></div>
       <div class="tile"><b>${r.score != null ? `${E.rank[uid]} / ${n}위` : '–'}</b><span>${u.major ? '주요' : '기타'} 업무 안 순위</span></div>
-      <div class="tile"><b>${fmt(s.q1)} ~ ${fmt(s.q3)}</b><span>가운데 50%(사분위)</span></div>
-      <div class="tile"><b>${pct(r.top)}</b><span>4점 이상 응답</span></div>
-      <div class="tile"><b>${fmt(r.mean)}</b><span>평균 · 표준편차 ${fmt(r.sd)}</span></div>
-      <div class="tile"><b>${r.n}명</b><span>${u.major ? '완전 응답(세 항목 모두)' : '유효 응답'}</span></div>
+      <div class="tile"><b>${pct(r.top)}</b><span>${u.major ? '가중 4~5점 응답 비율' : '4~5점 응답 비율'}</span></div>
+      <div class="tile"><b>${r.n}명</b><span>${u.major ? '가장 적은 항목 유효 응답' : '유효 응답'}</span></div>
+      <div class="tile"><b>${fmt(r.sd)}</b><span>응답자별 표준편차</span></div>
     </div>
+    <div class="say"><b>계산식</b> ${esc(r.formula || '')}</div>
     <div class="card-h" style="margin-top:6px"><h3>응답 분포</h3>${distLegend()}</div>${distBar(r.dist, r.n, {big: true})}
     ${boxSvg([{xs: r.idx, col: '#2a78d6', label: u.name}], {aria: '응답자별 분포'})}
-    ${u.major ? `<h3>세 요소</h3><div class="tbl-wrap"><table class="items"><thead><tr><th>요소</th><th class="num">중앙값</th><th class="num">평균</th><th class="num">4~5점</th><th class="num">유효</th><th>분포</th></tr></thead><tbody>
-      ${IDX.map(c => { const it = r.items[c.id]; return `<tr><td><i class="sw" style="background:${CCOL[c.id]}"></i>${c.name} <span class="muted small">가중 ${fmt(E.W[c.id] * 100, 1)}%</span></td><td class="num"><b>${fmt(it.med, 1)}</b></td><td class="num">${fmt(it.mean)}</td><td class="num">${it.n ? Math.round(it.top * it.n) : 0} / ${it.n}명</td><td class="num">${it.n}</td><td style="min-width:180px">${distBar(it.dist, it.n)}</td></tr>`; }).join('')}
+    ${u.major ? `<h3>세 요소</h3><div class="tbl-wrap"><table class="items"><thead><tr><th>요소</th><th class="num">평균</th><th class="num">× 가중치</th><th class="num">= 몫</th><th class="num">4~5점</th><th class="num">유효</th><th>분포</th></tr></thead><tbody>
+      ${IDX.map(c => { const it = r.items[c.id]; return `<tr><td><i class="sw" style="background:${CCOL[c.id]}"></i>${c.name}</td><td class="num"><b>${fmt(it.mean)}</b></td><td class="num">× ${fmt(E.W[c.id] * 100, 1)}%</td><td class="num"><b>${fmt(it.mean * E.W[c.id])}</b></td><td class="num">${it.n && it.top != null ? Math.round(it.top * it.n) : 0} / ${it.n}명</td><td class="num">${it.n}</td><td style="min-width:180px">${distBar(it.dist, it.n)}</td></tr>`; }).join('')}
       </tbody></table></div>
       <h3>바쁜 시기 <span class="muted small">유효 ${r.period?.valid ?? 0}명 · 없음 ${r.period?.none ?? 0}명${r.period?.bad ? ` · 불일치 ${r.period.bad}건` : ''} · 곤란도에는 넣지 않음</span></h3>${periodSvg(r)}` : ''}
     ${r.legacyScore != null ? `<p class="muted small">기존 산출 결과(응답 시트 요약, 미합의 기존 설정값): ${fmt(r.legacyScore)}</p>` : ''}
@@ -1145,7 +1160,7 @@ function unitDetail(uid){
     <div class="row" style="margin-top:12px"><span class="sp"></span><button type="button" class="btn" data-cmpadd="${uid}" ${cmp.has(uid) || cmp.size >= 3 ? 'disabled' : ''}>${cmp.has(uid) ? '비교 목록에 있음' : '비교에 넣기'}</button></div>`;
 }
 
-/* ---------- 업무 비교(팝업): 순위합 검정(Mann–Whitney U, 중앙값 비교에 맞춤) + Holm 보정 ---------- */
+/* ---------- 업무 비교(팝업): 순위합 검정(Mann–Whitney U, 응답 분포 비교) + Holm 보정 ---------- */
 function normCdf(z){ const t = 1 / (1 + 0.2316419 * Math.abs(z)), d = 0.3989423 * Math.exp(-z * z / 2), p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }
 function mwu(a, b){
   const n1 = a.length, n2 = b.length; if (n1 < 2 || n2 < 2) return null;
@@ -1160,7 +1175,7 @@ function mwu(a, b){
 const effWordR = r => { const x = Math.abs(r); return x < .1 ? '아주 작음' : x < .3 ? '작음' : x < .5 ? '중간' : '큼'; };
 function compareView(){
   const ids = [...cmp].filter(id => resultOf(id)?.score != null), E = engine();
-  if (ids.length < 2) return '<h2>업무 비교</h2><p class="muted">대표값이 있는 업무를 2~3개 고르세요.</p>';
+  if (ids.length < 2) return '<h2>업무 비교</h2><p class="muted">곤란도 점수가 있는 업무를 2~3개 고르세요.</p>';
   const COLS = ['#2a78d6', '#eb6834', '#1baf7a'];
   const us = ids.map((id, i) => ({id, u: unitById(id), r: resultOf(id), col: COLS[i]}));
   const mixed = new Set(us.map(x => !!x.u.major)).size > 1;
@@ -1169,7 +1184,7 @@ function compareView(){
   const m = pairs.length;
   [...pairs].sort((x, y) => x.w.p - y.w.p).reduce((prev, pr, k) => (pr.adj = Math.min(1, Math.max(prev, pr.w.p * (m - k)))), 0);
   const say = pairs.map(pr => { const hiU = pr.w.rbc >= 0 ? pr.a : pr.b, loU = pr.w.rbc >= 0 ? pr.b : pr.a, sig = pr.adj < 0.05;
-    return `<li><b>${esc(hiU.u.name)}</b>의 응답이 <b>${esc(loU.u.name)}</b>보다 높은 쪽에 있습니다(중앙값 ${fmt(hiU.r.score)} 대 ${fmt(loU.r.score)}). ${sig ? `이 차이는 <b style="color:var(--hi)">통계적으로 의미가 있습니다</b>(${pText(pr.adj)}, 효과 ${effWordR(pr.w.rbc)}).` : `다만 <b>우연에 의한 차이일 수 있습니다</b>(${pText(pr.adj)}).`}</li>`; }).join('');
+    return `<li><b>${esc(hiU.u.name)}</b>의 응답이 <b>${esc(loU.u.name)}</b>보다 높은 쪽에 있습니다(곤란도 점수 ${fmt(hiU.r.score)} 대 ${fmt(loU.r.score)}). ${sig ? `이 차이는 <b style="color:var(--hi)">통계적으로 의미가 있습니다</b>(${pText(pr.adj)}, 효과 ${effWordR(pr.w.rbc)}).` : `다만 <b>우연에 의한 차이일 수 있습니다</b>(${pText(pr.adj)}).`}</li>`; }).join('');
   return `<h2>업무 비교</h2>
     ${mixed ? '<div class="notice warn small">주요 업무(세 요소 지수)와 기타 업무(종합 1개 문항)는 응답 구조가 달라 점수를 직접 비교하기 어렵습니다. 참고로만 보세요.</div>' : ''}
     <div class="row small">${us.map(x => `<span class="tag other"><i class="sw" style="background:${x.col}"></i>${esc(x.u.name)} · ${fmt(x.r.score)} · ${E.rank[x.id]}위</span>`).join('')}</div>
@@ -1177,10 +1192,10 @@ function compareView(){
     <h3>응답자별 분포</h3>${boxSvg(us.map(x => ({xs: x.r.idx, col: x.col, label: x.u.name})), {label: true, aria: '비교 분포'})}
     <div class="card-h"><h3>응답 분포</h3>${distLegend()}</div>
     <div class="dlist">${us.map(x => `<div class="drow"><span class="nm"><i class="sw" style="background:${x.col}"></i>${esc(x.u.name)}</span>${pill(x.r.score, x.id)}${distBar(x.r.dist, x.r.n, {big: true})}<span class="num small muted">${x.r.n}명</span></div>`).join('')}</div>
-    ${!mixed && us[0].u.major ? `<h3>세 요소 중앙값</h3><div class="tbl-wrap"><table><thead><tr><th>업무</th>${IDX.map(c => `<th class="num"><i class="sw" style="background:${CCOL[c.id]}"></i>${c.name}</th>`).join('')}</tr></thead><tbody>${us.map(x => `<tr><td><i class="sw" style="background:${x.col}"></i>${esc(x.u.name)}</td>${IDX.map(c => `<td class="num">${fmt(x.r.items[c.id].med, 1)} <span class="muted small">(4~5점 ${pct(x.r.items[c.id].top)})</span></td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
+    ${!mixed && us[0].u.major ? `<h3>세 요소 평균</h3><div class="tbl-wrap"><table><thead><tr><th>업무</th>${IDX.map(c => `<th class="num"><i class="sw" style="background:${CCOL[c.id]}"></i>${c.name}</th>`).join('')}</tr></thead><tbody>${us.map(x => `<tr><td><i class="sw" style="background:${x.col}"></i>${esc(x.u.name)}</td>${IDX.map(c => `<td class="num">${fmt(x.r.items[c.id].mean)} <span class="muted small">(4~5점 ${pct(x.r.items[c.id].top)})</span></td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}
     <h3>검정 결과 (Mann–Whitney U)</h3><div class="tbl-wrap"><table><thead><tr><th>비교</th><th class="num">z</th><th class="num">p</th><th class="num">보정 p(Holm)</th><th class="num">효과 크기(순위 양분 상관)</th></tr></thead><tbody>
       ${pairs.map(pr => `<tr><td>${esc(pr.a.u.name)} − ${esc(pr.b.u.name)}</td><td class="num">${fmt(pr.w.z)}</td><td class="num">${fmt(pr.w.p, 3)}</td><td class="num"><b>${fmt(pr.adj, 3)}</b></td><td class="num">${fmt(pr.w.rbc)} (${effWordR(pr.w.rbc)})</td></tr>`).join('')}</tbody></table></div>
-    <p class="muted small">대표값이 중앙값이므로 평균 대신 순위로 비교하는 검정을 씁니다. 보정 p가 0.05보다 작으면 "의미 있는 차이"로 봅니다.</p>`;
+    <p class="muted small">응답자별 지수 분포를 순위로 비교하는 검정(1~5점처럼 간격이 고르지 않은 점수에 알맞음)을 씁니다. 보정 p가 0.05보다 작으면 "의미 있는 차이"로 봅니다.</p>`;
 }
 
 /* =========================================================
@@ -1195,13 +1210,13 @@ const unitPoints = uid => { const r = resultOf(uid), u = unitById(uid); if (!r |
   const base = u.major ? r.score : 1 + (r.score - 1) * Math.max(0, +(P.otherScale ?? 100)) / 100; return base + bonusOf(uid); };
 function unitDept(u){ return FIXED[u.id] || P.deptOf['U:' + u.id] || DEFAULT_DEPT[u.group] || DEPTS[0]; }
 const headOf = d => P.staff.find(t => t.dept === d && t.head);
-/** 주요 업무 점수의 중앙값: 부장 고유 업무 점수의 기준 */
+/** 주요 업무 곤란도 점수의 평균: 부장 업무 점수의 기준 */
 function medianMajor(){
   const a = units.filter(u => u.major).map(u => unitPoints(u.id)).filter(v => v != null).sort((x, y) => x - y);
-  return a.length ? quantile(a, .5) : 3;
+  return a.length ? avgOf(a) : 3;
 }
 /*
- * 부장 업무(2026 업무분장표, 2026.2.6.): 곤란도는 측정하지 않았으므로 부장 업무 총점(주요 업무 중앙값 × 배수)을 항목 수로 똑같이 나눈다.
+ * 부장 업무(2026 업무분장표, 2026.2.6.): 곤란도는 측정하지 않았으므로 부장 업무 총점(주요 업무 곤란도 점수 평균 × 배수)을 항목 수로 똑같이 나눈다.
  * 처음에는 그 부서 부장에게 두지만, 항목마다 다른 사람·다른 부서로 옮길 수 있다. 온라인공동교육과정부장은 역할 미정이라 한 항목으로 둔다.
  */
 const HEAD_DUTIES = {
@@ -1218,10 +1233,10 @@ const HEAD_DUTIES = {
  */
 function evalCommon(){
   if (P.evalCommon != null && P.evalCommon !== '') return Math.max(0, Math.min(1, +P.evalCommon / 100));
-  // 지수에 대한 요소별 몫 = 가중치 × (중앙값 − 1). 전문성은 영역을 나눠도 그대로, 책임·민원은 절반만 나뉜다고 본다
+  // 점수에 대한 요소별 몫 = 가중치 × (평균 − 1). 전문성은 영역을 나눠도 그대로, 책임·민원은 절반만 나뉜다고 본다
   const r = resultOf(EVAL_UNIT), W = engine().W;
   if (!r || !r.items.c1) return 0.5;
-  const k = Object.fromEntries(IDX.map(c => [c.id, W[c.id] * Math.max(0, (r.items[c.id].med ?? 1) - 1)])), tot = k.c1 + k.c2 + k.c3;
+  const k = Object.fromEntries(IDX.map(c => [c.id, W[c.id] * Math.max(0, (r.items[c.id].mean ?? 1) - 1)])), tot = k.c1 + k.c2 + k.c3;
   return tot > 0 ? Math.max(0, Math.min(1, (k.c2 + 0.5 * k.c3) / tot)) : 0.5;
 }
 const evalPart = s => P.evalMode === 'simple' ? s : evalCommon() + (1 - evalCommon()) * s;
@@ -1495,13 +1510,13 @@ function settingsCard(){
   const med = medianMajor();
   return `<details class="card set no-print"><summary>점수·부장 업무·가산점·보정 기준</summary>
     <div class="row small" style="margin-top:10px"><b>부장 고유 업무 점수</b>${DEPTS.map((d, i) => `<label>${d.replace(/부$/, '')}부장 <input type="number" min="0" max="6" step="0.5" data-hd="${i}" value="${esc((P.headDutyMul || [])[i] ?? 0)}">배</label>`).join('')}
-      <span class="muted">= 주요 업무 곤란도 중앙값(${fmt(med)}) × 배수. 교무·교육과정 부장 업무는 이 총점을 2026 업무분장표 항목 수(11개·8개)로 똑같이 나눈 항목으로 들어가, 항목마다 다른 사람에게 옮길 수 있습니다. 협의해서 정하세요.</span></div>
+      <span class="muted">= 주요 업무 곤란도 점수 평균(${fmt(med)}) × 배수. 교무·교육과정 부장 업무는 이 총점을 2026 업무분장표 항목 수(11개·8개)로 똑같이 나눈 항목으로 들어가, 항목마다 다른 사람에게 옮길 수 있습니다. 협의해서 정하세요.</span></div>
     <div class="row small" style="margin-top:8px"><b>평가 업무 나누기</b><label>교육과정 영역 비율 <input type="number" min="0" max="100" step="5" data-p="evalShare" value="${esc(P.evalShare)}">%</label>
       <label>방식 <select data-ps="evalMode"><option value="shared" ${P.evalMode !== 'simple' ? 'selected' : ''}>공통 부분 반영(권장)</option><option value="simple" ${P.evalMode === 'simple' ? 'selected' : ''}>영역 비율로만 나눔</option></select></label>
       ${P.evalMode !== 'simple' ? `<label>공통 부분 비율 <input type="number" min="0" max="100" step="5" data-p="evalCommon" value="${esc(P.evalCommon ?? '')}" placeholder="${Math.round(evalCommon() * 100)}" style="width:64px">% <span class="muted">(비우면 응답 자료로 자동 ${Math.round(evalCommon() * 100)}%)</span></label>` : ''}</div>
     <p class="muted small" style="margin:4px 0 0">나머지 비율은 온라인공동교육과정 영역입니다. '공통 부분 반영'은 영역을 나눠도 줄지 않는 부분(규정·NEIS 전문성, 같은 평가 시기, 책임의 절반)을 두 영역이 모두 갖는다고 봅니다. 영역 몫 = 공통 비율 + (1 − 공통 비율) × 영역 비율이고, 두 영역의 합은 원래 점수보다 커집니다(일이 둘로 나뉘며 생기는 중복). 지금: 교육과정 영역 ${fmt(evalPart((+P.evalShare || 0) / 100) * 100, 0)}%, 온라인 영역 ${fmt(evalPart(1 - (+P.evalShare || 0) / 100) * 100, 0)}% (원래 점수 대비).</p>
     <div class="row small" style="margin-top:8px"><label>기타 업무 배정 점수 반영 비율 <input type="number" min="0" max="100" step="5" data-p="otherScale" value="${esc(P.otherScale)}">%</label>
-      <span class="muted">기타 업무 점수 = 1 + (종합 곤란도 대표값 − 1) × 비율. 응답 구조가 달라 같은 4점이라도 부담이 같다고 보기 어려우므로 위원회가 정하세요(100% = 그대로).</span></div>
+      <span class="muted">기타 업무 점수 = 1 + (종합 곤란도 평균 − 1) × 비율. 응답 구조가 달라 같은 4점이라도 부담이 같다고 보기 어려우므로 위원회가 정하세요(100% = 그대로).</span></div>
     <div class="row small" style="margin-top:8px"><label>수업 시수 보정 계수 <input type="number" step="0.05" min="0" data-p="hoursCoef" value="${esc(P.hoursCoef)}"></label>
       <span class="muted">시수 보정 = 계수 × (평균 시수 − 본인 시수). 0이면 쓰지 않습니다.</span></div>
     <div class="row small" style="margin-top:8px">${BONUS.map(x => `<label>${x.name} +<input type="number" step="0.05" min="0" data-bp="${x.k}" value="${esc(P.bonusPts[x.k])}"></label>`).join('')}
@@ -1549,7 +1564,7 @@ function viewOutput(){
     <h2 class="print-only">2027학년도 업무분장표(안)</h2>
     ${un.length ? `<div class="notice warn no-print">아직 담당이 없는 업무가 ${un.length}개 있습니다: ${un.slice(0, 8).map(it => esc(it.name)).join(', ')}${un.length > 8 ? ' …' : ''}</div>` : ''}
     ${blocks}
-    <p class="small muted">점수 = 곤란도(계산 기준 탭의 방식) + 가산점(상한 ${P.bonusCap}). 부장 고유 업무 = 주요 업무 곤란도 중앙값 × 배수. 쪼갠 업무는 세부 업무 수로 똑같이 나누고, 평가는 교육과정 ${P.evalShare}% · 온라인공동교육과정 ${100 - P.evalShare}%로 나눔. 기초 데이터: 2026학년도 업무 곤란도 조사.</p></div>`;
+    <p class="small muted">점수 = 곤란도(계산 기준 탭의 방식) + 가산점(상한 ${P.bonusCap}). 부장 고유 업무 = 주요 업무 곤란도 점수 평균 × 배수. 쪼갠 업무는 세부 업무 수로 똑같이 나누고, 평가는 교육과정 ${P.evalShare}% · 온라인공동교육과정 ${100 - P.evalShare}%로 나눔. 기초 데이터: 2026학년도 업무 곤란도 조사.</p></div>`;
 }
 function csv(){
   const L = computeLoads(), lines = [['부서','담당','부장','업무','세부 업무','업무 내용(2026 원문)','점수','교사 합계']];
