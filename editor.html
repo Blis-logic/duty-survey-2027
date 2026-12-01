@@ -147,10 +147,10 @@ function init(){
   render();
 }
 function defaultSurvey(){
-  return {endpoint:'', intro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'], unknownLabel:'잘 모름',
+  return {endpoint:'', intro:'', majorIntro:'', otherIntro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'],
     commentEnabled:true, commentLabel:'이 업무에 대한 의견 (선택)', commentPlaceholder:'', commentMaxLength:500, closingMessage:''};
 }
-function normalize(d){ d.survey = Object.assign(defaultSurvey(), d.survey || {}); return d; }
+function normalize(d){ d.survey = Object.assign(defaultSurvey(), d.survey || {}); delete d.survey.unknownLabel; return d; }
 function emptyData(){
   return {meta:{title:'',source:'',updated:''},survey:defaultSurvey(),rules:[],majorRules:[],criteria:[],excluded:[],groups:[],fragments:[],units:[],bundles:[]};
 }
@@ -393,7 +393,7 @@ function viewCriteria(){
     <td><select data-b="criteria|${esc(c.id)}|scope"><option value="major" ${c.scope==='major'?'selected':''}>주요 업무</option><option value="other" ${c.scope==='other'?'selected':''}>그 외 업무</option></select></td>
     <td><input type="number" min="0" step="0.1" value="${esc(c.weight)}" data-b="criteria|${esc(c.id)}|weight"></td>
     <td><button class="btn sm danger" data-act="del-crit" data-arg="${esc(c.id)}">삭제</button></td></tr>`).join('');
-  return `<section class="card"><div class="card-h"><b>평가 항목</b><span class="muted">각 항목은 5점 척도 + '잘 모름'으로 묻습니다. 가중치는 결과 계산 때 씁니다.</span><span class="spacer"></span>
+  return `<section class="card"><div class="card-h"><b>평가 항목</b><span class="muted">각 항목은 1~5점 척도로 묻습니다. 가중치는 결과 계산 때 씁니다.</span><span class="spacer"></span>
     <button class="btn sm" data-act="add-crit">+ 항목 추가</button></div>
     <div class="card-b"><table><thead><tr><th>ID</th><th>항목</th><th>설명(설문에 표시)</th><th>적용</th><th>가중치</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
@@ -429,12 +429,12 @@ function viewSurvey(){
   const row = (label, html) => `<div class="row" style="align-items:flex-start"><label style="width:120px;padding-top:5px">${label}</label><div style="flex:1">${html}</div></div>`;
   return `<section class="card"><div class="card-h"><b>안내 문구</b><span class="muted">설문 첫 화면과 마지막 화면에 보입니다.</span></div><div class="card-b">
       ${row('첫 화면 안내', `<textarea data-b="survey||intro">${esc(s.intro)}</textarea>`)}
+      ${row('주요 업무 단계', `<textarea data-b="survey||majorIntro">${esc(s.majorIntro)}</textarea>`)}
+      ${row('기타 업무 단계', `<textarea data-b="survey||otherIntro">${esc(s.otherIntro)}</textarea>`)}
       ${row('제출 후 인사', `<textarea data-b="survey||closingMessage">${esc(s.closingMessage)}</textarea>`)}
     </div></section>
     <section class="card"><div class="card-h"><b>점수 보기</b><span class="muted">1점부터 5점까지 각 점수 아래에 보일 말</span></div><div class="card-b">
-      ${row('점수 이름', `<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">${s.scaleLabels.map((l,i)=>`<div><span class="muted">${i+1}점</span><input type="text" value="${esc(l)}" data-b="scaleLabels|${i}|_"></div>`).join('')}</div>`)}
-      ${row('모를 때', `<input type="text" style="max-width:200px" value="${esc(s.unknownLabel)}" data-b="survey||unknownLabel">`)}
-    </div></section>
+      ${row('점수 이름', `<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">${s.scaleLabels.map((l,i)=>`<div><span class="muted">${i+1}점</span><input type="text" value="${esc(l)}" data-b="scaleLabels|${i}|_"></div>`).join('')}</div>`)}    </div></section>
     <section class="card"><div class="card-h"><b>업무별 의견 칸</b>
       <label class="tog ${s.commentEnabled?'on':''}" style="margin-left:6px"><input type="checkbox" ${s.commentEnabled?'checked':''} data-b="survey||commentEnabled">사용</label>
       <span class="muted">측정 단위마다 자유롭게 의견을 쓰는 칸을 둡니다(선택 응답).</span></div><div class="card-b">

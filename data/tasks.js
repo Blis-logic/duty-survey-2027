@@ -1,13 +1,15 @@
 // 업무분장 기준 데이터. 편집기(editor.html)에서 열어 고치고 저장한다.
 window.TASK_DATA = {
   "meta": {
-    "title": "2027학년도 업무분장 곤란도 조사",
+    "title": "2027학년도 업무분장 편성을 위한 업무 곤란도 조사",
     "source": "2026 업무분장(변경).hwp (2026.2.6.)",
     "updated": "2026-12-01"
   },
   "survey": {
     "endpoint": "https://script.google.com/macros/s/AKfycbzpJxflz5rinDMMqnQyUhtV_A3rLJ4cE85gEuKtV_-q8tv-Nazcb5_DwIQv4ZQDrw/exec",
-    "intro": "2026학년도에 운영한 업무의 곤란도를 조사합니다. 결과는 2027학년도 업무분장을 공정하게 나누는 기준으로 씁니다. 응답은 익명으로 처리하며, 본인이 맡았던 업무인지도 묻지 않습니다.",
+    "intro": "2026학년도에 운영한 업무의 곤란도를 조사합니다. 조사 결과는 2027학년도 업무분장 편성을 위한 기초 데이터로 활용됩니다. 응답은 익명으로 처리하며, 본인이 맡았던 업무인지도 묻지 않습니다.",
+    "majorIntro": "학교 운영에 미치는 영향과 부담이 큰 주요 업무입니다. 업무마다 4개 항목을 평가해 주세요.",
+    "otherIntro": "주요 업무 외의 업무입니다. 업무마다 종합 곤란도 한 항목만 평가해 주세요.",
     "scaleLabels": [
       "매우 낮음",
       "낮음",
@@ -15,7 +17,6 @@ window.TASK_DATA = {
       "높음",
       "매우 높음"
     ],
-    "unknownLabel": "잘 모름",
     "commentEnabled": true,
     "commentLabel": "이 업무에 대한 의견 (선택)",
     "commentPlaceholder": "어려운 점, 업무를 나누거나 합치는 방법, 개선 아이디어 등을 자유롭게 적어 주세요. 이름이나 본인을 알 수 있는 내용은 적지 마세요.",

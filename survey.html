@@ -7,93 +7,158 @@
 <script src="data/tasks.js"></script>
 <style>
 :root{
-  --bg:#f6f5f2; --panel:#ffffff; --ink:#1d1d1b; --muted:#6b6a65; --line:#e3e1db;
-  --accent:#1f5f8b; --accent-soft:#e6eff6; --major:#b4521d; --major-soft:#fbece3;
-  --ok:#2e7d4f; --ok-soft:#e5f3ea; --err:#b3261e; --err-soft:#fde8e6; --radius:10px;
+  --bg:#eef1f5; --panel:#ffffff; --ink:#0f172a; --muted:#475569; --line:#cbd5e1; --line-soft:#e2e8f0;
+  --major:#1e40af; --major-soft:#dbeafe; --major-tint:#eff6ff;
+  --other:#0f766e; --other-soft:#ccfbf1; --other-tint:#f0fdfa;
+  --ok:#15803d; --ok-soft:#dcfce7; --err:#b91c1c; --err-soft:#fee2e2; --warn-bg:#fef3c7; --warn-ink:#78350f;
+  --sec:var(--major); --sec-soft:var(--major-soft); --sec-tint:var(--major-tint);
+  --radius:12px;
 }
+body.sec-other{--sec:var(--other); --sec-soft:var(--other-soft); --sec-tint:var(--other-tint)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",system-ui,sans-serif}
+html{scroll-padding-top:150px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",system-ui,sans-serif;word-break:keep-all}
 button,input,textarea{font:inherit;color:inherit}
-.wrap{max-width:760px;margin:0 auto;padding:0 16px}
-header.top{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line)}
-header.top .wrap{padding-top:10px;padding-bottom:10px}
-h1{font-size:17px;margin:0 0 6px}
-.prog{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted)}
-.prog .bar{flex:1;height:6px;background:var(--line);border-radius:99px;overflow:hidden}
-.prog .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
-.preview{background:#fff4dc;color:#7a4d00;font-size:12.5px;padding:6px 16px;text-align:center}
-main{padding-top:16px;padding-bottom:60px}
-.intro,.card,.done{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:14px}
-.intro p{margin:0 0 10px}
-.intro ul{margin:0;padding-left:20px}
-.intro li{margin-bottom:4px}
-.legend{display:grid;gap:6px;margin-top:10px}
-.legend div{font-size:13.5px}
-.legend b{display:inline-block;min-width:110px}
-.excl{margin-top:12px;font-size:13.5px;color:var(--muted)}
-.excl div{margin-bottom:3px}
-h2{font-size:15px;margin:26px 0 10px;display:flex;gap:8px;align-items:center}
-h2 .code{font-size:12px;background:var(--ink);color:#fff;border-radius:5px;padding:1px 7px}
-.card{transition:border-color .2s, box-shadow .2s}
-.card.complete{border-color:#bfe0cc}
-.card.missing{border-color:var(--err);box-shadow:0 0 0 3px var(--err-soft)}
-.card-h{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}
-.card h3{font-size:16px;margin:0}
-.tag{font-size:12px;border-radius:99px;padding:1px 9px;white-space:nowrap}
-.tag.major{background:var(--major-soft);color:var(--major);font-weight:600}
-.tag.ok{background:var(--ok-soft);color:var(--ok)}
-.frags{font-size:13px;color:var(--muted);margin:4px 0 12px}
-.q{margin-top:12px}
-.q-label{font-size:14px;font-weight:600}
-.q-desc{font-size:12.5px;color:var(--muted)}
-.scale{display:grid;grid-template-columns:repeat(5,1fr) 1.3fr;gap:6px;margin-top:6px}
+.wrap{max-width:780px;margin:0 auto;padding:0 16px}
+
+/* 상단: 제목 + 단계 */
+header.top{position:sticky;top:0;z-index:10;background:var(--panel);box-shadow:0 1px 0 var(--line),0 2px 8px rgba(15,23,42,.06)}
+.preview{background:var(--warn-bg);color:var(--warn-ink);font-size:13px;font-weight:600;padding:6px 16px;text-align:center}
+.top .wrap{padding-top:10px;padding-bottom:10px}
+.top h1{font-size:15px;margin:0 0 8px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.steps{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.step{border:0;background:var(--bg);border-radius:8px;padding:6px 8px;text-align:left;cursor:pointer;display:flex;gap:8px;align-items:center;min-width:0}
+.step:disabled{cursor:default}
+.step .n{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:#fff;border:2px solid var(--line);color:var(--muted)}
+.step .t{display:flex;flex-direction:column;line-height:1.25;min-width:0}
+.step .t b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step .t small{font-size:12px;color:var(--muted)}
+.step.cur{background:var(--sec-soft)}
+.step.cur .n{background:var(--sec);border-color:var(--sec);color:#fff}
+.step.cur .t b{color:var(--sec)}
+.step.passed .n{background:var(--ok);border-color:var(--ok);color:#fff}
+.bar{height:6px;background:var(--line-soft);border-radius:99px;overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:var(--sec);transition:width .25s}
+
+main{padding-top:18px;padding-bottom:110px}
+
+/* 안내 화면 */
+.hero{background:var(--panel);border-radius:var(--radius);padding:22px 20px;margin-bottom:14px;border:1px solid var(--line-soft)}
+.hero h2{font-size:22px;line-height:1.4;margin:0 0 12px}
+.purpose{background:var(--major-tint);border-left:5px solid var(--major);border-radius:8px;padding:12px 14px;margin-bottom:14px;font-size:16px}
+.howto{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.howto li{display:flex;gap:10px;align-items:flex-start}
+.howto .ic{flex:none;width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700;margin-top:1px}
+.box{background:var(--panel);border-radius:var(--radius);padding:16px 20px;margin-bottom:14px;border:1px solid var(--line-soft)}
+.box h3{font-size:16px;margin:0 0 10px}
+.legend{display:grid;gap:8px}
+.legend .item{display:grid;grid-template-columns:150px 1fr;gap:10px;font-size:15px}
+.legend .item b{color:var(--ink)}
+.legend .item span{color:var(--muted)}
+.badge{display:inline-block;font-size:12px;font-weight:700;border-radius:99px;padding:2px 10px;margin-right:4px;vertical-align:1px}
+.badge.major{background:var(--major-soft);color:var(--major)}
+.badge.other{background:var(--other-soft);color:var(--other)}
+.excl{font-size:14.5px;color:var(--muted)}
+.excl div{margin-bottom:4px}
+
+/* 단계 머리 */
+.sec-head{background:var(--sec);color:#fff;border-radius:var(--radius);padding:18px 20px;margin-bottom:16px}
+.sec-head .k{font-size:13px;font-weight:700;opacity:.85;letter-spacing:.02em}
+.sec-head h2{margin:2px 0 6px;font-size:22px}
+.sec-head p{margin:0;font-size:15px;opacity:.95}
+.sec-head .crit{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
+.sec-head .crit span{background:rgba(255,255,255,.18);border-radius:99px;padding:2px 10px;font-size:13px}
+.grp{font-size:14px;font-weight:700;color:var(--muted);margin:22px 4px 8px;display:flex;align-items:center;gap:8px}
+.grp::after{content:"";flex:1;height:1px;background:var(--line)}
+
+/* 업무 카드 */
+.card{background:var(--panel);border:2px solid transparent;border-radius:var(--radius);padding:16px 18px;margin-bottom:12px;box-shadow:0 1px 2px rgba(15,23,42,.06);transition:border-color .2s,box-shadow .2s}
+.card.complete{border-color:#86efac}
+.card.missing{border-color:var(--err);box-shadow:0 0 0 4px var(--err-soft)}
+.card-h{display:flex;gap:10px;align-items:flex-start}
+.num{flex:none;min-width:30px;height:30px;border-radius:8px;background:var(--sec-soft);color:var(--sec);font-weight:800;display:grid;place-items:center;font-size:14px;padding:0 6px}
+.card.complete .num{background:var(--ok);color:#fff}
+.card h3{font-size:18px;line-height:1.4;margin:2px 0 0;flex:1}
+.state{flex:none;font-size:13px;font-weight:700;color:var(--ok);margin-top:5px;visibility:hidden}
+.card.complete .state{visibility:visible}
+.frags{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0 4px}
+.frags span{font-size:13px;background:var(--bg);color:#334155;border-radius:6px;padding:2px 8px}
+.q{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line-soft)}
+.frags + .q{border-top:0;padding-top:0}
+.q-label{font-size:15.5px;font-weight:700}
+.q-desc{font-size:13.5px;color:var(--muted)}
+.scale{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
 .scale label{position:relative;display:block;cursor:pointer}
 .scale input{position:absolute;opacity:0;pointer-events:none}
-.scale span{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:52px;border:1px solid var(--line);border-radius:8px;background:#fff;text-align:center;line-height:1.2;padding:4px 2px}
-.scale span b{font-size:17px}
-.scale span small{font-size:11px;color:var(--muted)}
-.scale label:hover span{border-color:var(--accent)}
-.scale input:checked + span{background:var(--accent);border-color:var(--accent);color:#fff}
-.scale input:checked + span small{color:#e6eff6}
-.scale input:focus-visible + span{outline:2px solid var(--accent);outline-offset:2px}
-.scale .unk span{font-size:13px;color:var(--muted)}
-.scale .unk input:checked + span{background:var(--muted);border-color:var(--muted);color:#fff}
-.comment{margin-top:14px}
-.comment label{font-size:13.5px;font-weight:600;display:block;margin-bottom:4px}
-.comment textarea{width:100%;min-height:68px;resize:vertical;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fcfbf9}
-.comment textarea:focus{outline:none;border-color:var(--accent);background:#fff}
-.count{font-size:12px;color:var(--muted);text-align:right}
-.submit{padding:20px 0 16px;text-align:center}
-.btn{border:0;background:var(--accent);color:#fff;border-radius:8px;padding:12px 28px;font-size:16px;cursor:pointer}
+.scale span{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:58px;border:2px solid var(--line);border-radius:10px;background:#fff;text-align:center;line-height:1.15;padding:4px 2px;transition:background .12s,border-color .12s,transform .08s}
+.scale span b{font-size:20px}
+.scale span small{font-size:12px;color:var(--muted);margin-top:2px}
+.scale label:hover span{border-color:var(--sec);background:var(--sec-tint)}
+.scale input:checked + span{background:var(--sec);border-color:var(--sec);color:#fff;transform:translateY(-1px);box-shadow:0 3px 8px rgba(15,23,42,.18)}
+.scale input:checked + span small{color:#fff}
+.scale input:focus-visible + span{outline:3px solid #f59e0b;outline-offset:2px}
+
+/* 의견 */
+.cm-toggle{margin-top:14px;border:0;background:none;color:var(--sec);font-weight:700;font-size:14.5px;cursor:pointer;padding:4px 0}
+.cm-toggle:hover{text-decoration:underline}
+.comment{margin-top:12px}
+.comment label{font-size:14.5px;font-weight:700;display:block;margin-bottom:4px}
+.comment textarea{width:100%;min-height:76px;resize:vertical;border:2px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;font-size:15px}
+.comment textarea:focus{outline:none;border-color:var(--sec)}
+.count{font-size:12.5px;color:var(--muted);text-align:right}
+
+/* 하단 이동 막대 */
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--panel);box-shadow:0 -1px 0 var(--line),0 -4px 12px rgba(15,23,42,.06)}
+.nav .wrap{display:flex;align-items:center;gap:10px;padding-top:10px;padding-bottom:10px}
+.nav .msg{flex:1;font-size:14px;color:var(--muted);line-height:1.35}
+.nav .msg.err{color:var(--err);font-weight:700}
+.btn{border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700;cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--sec);color:#fff}
+.btn.primary:hover{filter:brightness(1.1)}
+.btn.ghost{background:var(--bg);color:var(--ink)}
 .btn:disabled{opacity:.5;cursor:default}
-.msg{font-size:13.5px;margin-top:8px;color:var(--err)}
-.done{text-align:center;padding:40px 16px}
-.done h2{justify-content:center;font-size:20px}
-@media (max-width:520px){
-  .scale{grid-template-columns:repeat(5,1fr);}
-  .scale .unk{grid-column:1 / -1}
-  .scale .unk span{min-height:36px}
+
+.done{text-align:center;padding:60px 20px;background:var(--panel);border-radius:var(--radius)}
+.done .mark{width:64px;height:64px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;font-size:34px;margin:0 auto 14px}
+.done h2{margin:0 0 8px;font-size:22px}
+
+@media (max-width:560px){
+  html{scroll-padding-top:170px}
+  .step{flex-direction:column;align-items:flex-start;gap:3px;padding:6px}
+  .step .t b{font-size:13px}
+  .legend .item{grid-template-columns:1fr;gap:0}
+  .scale{gap:4px}
+  .scale span{min-height:54px}
+  .scale span small{font-size:11px}
+  .card{padding:14px 12px}
+  .btn{padding:12px 16px}
 }
 </style>
 </head>
 <body>
 <header class="top">
-  <div id="previewBar" class="preview" hidden>미리보기 모드: 응답 전송 주소가 아직 설정되지 않아, 제출해도 응답이 저장되지 않습니다.</div>
+  <div id="previewBar" class="preview" hidden>미리보기 모드: 응답 전송 주소가 설정되지 않아 제출해도 저장되지 않습니다.</div>
   <div class="wrap">
-    <h1 id="title">업무 곤란도 조사</h1>
-    <div class="prog"><div class="bar"><i id="progBar"></i></div><span id="progTxt"></span></div>
+    <h1 id="title"></h1>
+    <div class="steps" id="steps"></div>
+    <div class="bar"><i id="progBar"></i></div>
   </div>
 </header>
 <main class="wrap" id="app"></main>
+<div class="nav" id="nav"><div class="wrap">
+  <button class="btn ghost" id="prevBtn">이전</button>
+  <div class="msg" id="msg"></div>
+  <button class="btn primary" id="nextBtn">다음</button>
+</div></div>
 
 <script>
 'use strict';
 const D = window.TASK_DATA;
 const S = Object.assign({
-  endpoint:'', intro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'], unknownLabel:'잘 모름',
+  endpoint:'', intro:'', majorIntro:'', otherIntro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'],
   commentEnabled:true, commentLabel:'이 업무에 대한 의견 (선택)', commentPlaceholder:'', commentMaxLength:500, closingMessage:''
 }, D.survey || {});
-const DRAFT = 'duty-survey-draft-v1', DONE = 'duty-survey-done-v1';
+const DRAFT = 'duty-survey-draft-v2', DONE = 'duty-survey-done-v1';
 const store = {
   get(k){ try { return localStorage.getItem(k); } catch { return null; } },
   set(k,v){ try { localStorage.setItem(k,v); } catch {} },
@@ -102,68 +167,122 @@ const store = {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const frag = id => D.fragments.find(f => f.id === id);
 const units = D.units.filter(u => u.fragments.length);
-const critsFor = u => D.criteria.filter(c => c.scope === (u.major ? 'major' : 'other'));
+const SECTIONS = {
+  major: {key:'major', no:1, name:'주요 업무', units: units.filter(u => u.major), crits: D.criteria.filter(c => c.scope === 'major'), intro: S.majorIntro},
+  other: {key:'other', no:2, name:'기타 업무', units: units.filter(u => !u.major), crits: D.criteria.filter(c => c.scope === 'other'), intro: S.otherIntro}
+};
+const critsFor = u => u.major ? SECTIONS.major.crits : SECTIONS.other.crits;
 const preview = !S.endpoint;
+const maxLen = +S.commentMaxLength || 500;
 
-let A = {};
-try { A = JSON.parse(store.get(DRAFT) || '{}') || {}; } catch { A = {}; }
-const save = () => store.set(DRAFT, JSON.stringify(A));
-const isComplete = u => critsFor(u).every(c => (A[u.id] || {})[c.id] !== undefined);
+let A = {}, step = 'intro', openComments = new Set();
+try { const d = JSON.parse(store.get(DRAFT) || '{}'); A = d.A || {}; if (['intro','major','other'].includes(d.step)) step = d.step; } catch {}
+const save = () => store.set(DRAFT, JSON.stringify({A, step}));
+const valid = v => typeof v === 'number' && v >= 1 && v <= 5;
+const isComplete = u => critsFor(u).every(c => valid((A[u.id] || {})[c.id]));
+const secDone = k => SECTIONS[k].units.filter(isComplete).length;
+const secComplete = k => secDone(k) === SECTIONS[k].units.length;
+if (step === 'other' && !secComplete('major')) step = 'major';
 
+/* ---------- 화면 ---------- */
 function render(){
-  document.getElementById('title').textContent = D.meta.title || '업무 곤란도 조사';
   document.title = D.meta.title || '업무 곤란도 조사';
+  document.getElementById('title').textContent = D.meta.title || '업무 곤란도 조사';
   document.getElementById('previewBar').hidden = !preview;
+  document.body.className = step === 'other' ? 'sec-other' : '';
   const app = document.getElementById('app');
-  if (store.get(DONE) && !preview){ app.innerHTML = doneView(); updateProgress(); return; }
-
-  const majorC = D.criteria.filter(c=>c.scope==='major'), otherC = D.criteria.filter(c=>c.scope==='other');
-  const nMajor = units.filter(u=>u.major).length, checks = nMajor*majorC.length + (units.length-nMajor)*otherC.length;
-  const intro = `<section class="intro">
-    <p>${esc(S.intro)}</p>
-    <ul>
-      <li>업무 단위 <b>${units.length}개</b>를 평가합니다. 체크 ${checks}번, 15~20분 정도 걸립니다.</li>
-      <li><span class="tag major">주요 업무</span> ${nMajor}개는 ${majorC.length}개 항목, 나머지는 '${esc(otherC.map(c=>c.name).join(', '))}' 한 항목만 평가합니다.</li>
-      <li>잘 모르는 업무는 <b>'${esc(S.unknownLabel)}'</b>을 고르세요. 점수 계산에서 빠집니다.</li>
-      ${S.commentEnabled ? '<li>업무마다 의견 칸이 있습니다. 쓰지 않아도 제출할 수 있습니다.</li>' : ''}
-      <li>답한 내용은 이 브라우저에 임시 저장되어, 창을 닫았다 열어도 이어서 할 수 있습니다.</li>
-    </ul>
-    <div class="legend">${D.criteria.map(c=>`<div><b>${esc(c.name)}</b>${esc(c.desc)}</div>`).join('')}</div>
-    ${D.excluded.length ? `<div class="excl"><b>곤란도를 측정하지 않는 직책</b>${D.excluded.map(e=>`<div>· ${esc(e.dept)} ${esc(e.role)}: ${esc(e.surveyNote)}</div>`).join('')}</div>` : ''}
-  </section>`;
-
-  const body = D.groups.map(g => {
-    const us = units.filter(u => u.group === g.code);
-    if (!us.length) return '';
-    return `<h2><span class="code">${esc(g.code)}</span>${esc(g.dept)} · ${esc(g.role)}</h2>` + us.map(unitCard).join('');
-  }).join('');
-
-  app.innerHTML = intro + body + `<div class="submit"><button class="btn" id="submitBtn">제출하기</button><div class="msg" id="msg"></div></div>`;
-  document.getElementById('submitBtn').addEventListener('click', submit);
-  units.forEach(markCard);
-  updateProgress();
+  if (store.get(DONE) && !preview){ step = 'done'; }
+  if (step === 'done'){ app.innerHTML = doneView(); document.getElementById('nav').hidden = true; renderChrome(); return; }
+  document.getElementById('nav').hidden = false;
+  app.innerHTML = step === 'intro' ? introView() : sectionView(SECTIONS[step]);
+  if (step !== 'intro') SECTIONS[step].units.forEach(markCard);
+  renderChrome();
 }
 
-function unitCard(u){
-  const a = A[u.id] || {};
-  const qs = critsFor(u).map(c => {
-    const name = `${u.id}|${c.id}`;
-    const opts = S.scaleLabels.map((l, i) => {
-      const v = i + 1;
-      return `<label><input type="radio" name="${esc(name)}" value="${v}" ${a[c.id]===v?'checked':''}><span><b>${v}</b><small>${esc(l)}</small></span></label>`;
-    }).join('');
-    return `<div class="q" role="radiogroup" aria-label="${esc(u.name)} ${esc(c.name)}">
-      <div class="q-label">${esc(c.name)}</div><div class="q-desc">${esc(c.desc)}</div>
-      <div class="scale">${opts}<label class="unk"><input type="radio" name="${esc(name)}" value="x" ${a[c.id]==='x'?'checked':''}><span>${esc(S.unknownLabel)}</span></label></div></div>`;
+function renderChrome(){
+  const m = SECTIONS.major, o = SECTIONS.other;
+  const st = [
+    {k:'intro', n:'1', b:'안내', s:'조사 목적'},
+    {k:'major', n:'2', b:'주요 업무', s:`${secDone('major')} / ${m.units.length} 완료`},
+    {k:'other', n:'3', b:'기타 업무', s:`${secDone('other')} / ${o.units.length} 완료`}
+  ];
+  const order = ['intro','major','other','done'];
+  document.getElementById('steps').innerHTML = st.map(x => {
+    const doneStep = (x.k === 'intro' && step !== 'intro') || (x.k !== 'intro' && secComplete(x.k));
+    const reachable = x.k === 'intro' || x.k === 'major' || (x.k === 'other' && secComplete('major'));
+    const cls = ['step', x.k === step ? 'cur' : '', doneStep && x.k !== step ? 'passed' : ''].join(' ');
+    return `<button class="${cls}" data-step="${x.k}" ${reachable && step !== 'done' ? '' : 'disabled'} aria-current="${x.k===step?'step':'false'}">
+      <span class="n">${doneStep && x.k !== step ? '✓' : x.n}</span><span class="t"><b>${x.b}</b><small>${x.s}</small></span></button>`;
   }).join('');
-  const comment = S.commentEnabled ? `<div class="comment">
-      <label for="cm-${esc(u.id)}">${esc(S.commentLabel)}</label>
-      <textarea id="cm-${esc(u.id)}" data-unit="${esc(u.id)}" maxlength="${+S.commentMaxLength||500}" placeholder="${esc(S.commentPlaceholder)}">${esc(a.comment || '')}</textarea>
-      <div class="count"><span>${(a.comment||'').length}</span> / ${+S.commentMaxLength||500}자</div></div>` : '';
+  const total = units.length, done = units.filter(isComplete).length;
+  document.getElementById('progBar').style.width = (step === 'done' ? 100 : total ? done / total * 100 : 0) + '%';
+
+  const prev = document.getElementById('prevBtn'), next = document.getElementById('nextBtn'), msg = document.getElementById('msg');
+  prev.style.visibility = step === 'intro' ? 'hidden' : 'visible';
+  next.disabled = false;
+  msg.className = 'msg';
+  if (step === 'intro'){ next.textContent = '시작하기'; msg.textContent = `업무 ${total}개 · 약 15분`; }
+  else if (step === 'major'){ next.textContent = '다음: 기타 업무'; msg.textContent = `주요 업무 ${secDone('major')} / ${m.units.length} 완료`; }
+  else if (step === 'other'){ next.textContent = '제출하기'; msg.textContent = `기타 업무 ${secDone('other')} / ${o.units.length} 완료`; }
+}
+
+function introView(){
+  const m = SECTIONS.major, o = SECTIONS.other;
+  return `<section class="hero">
+      <h2>${esc(D.meta.title)}</h2>
+      <div class="purpose">${esc(S.intro)}</div>
+      <ul class="howto">
+        <li><span class="ic">1</span><span><span class="badge major">주요 업무</span> ${m.units.length}개를 먼저 평가합니다. 업무마다 ${m.crits.length}개 항목을 1~5점으로 고릅니다.</span></li>
+        <li><span class="ic">2</span><span>모두 마치면 <span class="badge other">기타 업무</span> ${o.units.length}개로 넘어갑니다. 업무마다 '${esc(o.crits.map(c=>c.name).join(', '))}' 한 항목만 고릅니다.</span></li>
+        <li><span class="ic">3</span><span>직접 맡지 않았던 업무도 옆에서 보고 느낀 정도로 답해 주세요.</span></li>
+        ${S.commentEnabled ? '<li><span class="ic">4</span><span>업무마다 의견을 남길 수 있습니다(선택).</span></li>' : ''}
+      </ul>
+    </section>
+    <section class="box"><h3>평가 항목</h3><div class="legend">
+      ${D.criteria.map(c => `<div class="item"><b><span class="badge ${c.scope}">${c.scope==='major'?'주요':'기타'}</span>${esc(c.name)}</b><span>${esc(c.desc)}</span></div>`).join('')}
+    </div></section>
+    <section class="box"><h3>점수 기준</h3><div class="legend">
+      ${S.scaleLabels.map((l,i)=>`<div class="item"><b>${i+1}점</b><span>${esc(l)}</span></div>`).join('')}
+    </div></section>
+    ${D.excluded.length ? `<section class="box"><h3>곤란도를 측정하지 않는 직책</h3><div class="excl">${D.excluded.map(e=>`<div>· <b>${esc(e.dept)} ${esc(e.role)}</b>: ${esc(e.surveyNote)}</div>`).join('')}</div></section>` : ''}
+    <p class="excl" style="text-align:center">응답은 이 브라우저에 임시 저장되어, 창을 닫았다 열어도 이어서 할 수 있습니다.</p>`;
+}
+
+function sectionView(sec){
+  let n = 0;
+  const body = D.groups.map(g => {
+    const us = sec.units.filter(u => u.group === g.code);
+    if (!us.length) return '';
+    return `<div class="grp">${esc(g.dept)} · ${esc(g.role)}</div>` + us.map(u => unitCard(u, ++n, sec)).join('');
+  }).join('');
+  return `<section class="sec-head">
+      <div class="k">${sec.no}단계 / 2단계</div>
+      <h2>${sec.name} ${sec.units.length}개</h2>
+      <p>${esc(sec.intro)}</p>
+      <div class="crit">${sec.crits.map(c => `<span>${esc(c.name)}</span>`).join('')}</div>
+    </section>${body}`;
+}
+
+function unitCard(u, n, sec){
+  const a = A[u.id] || {};
+  const qs = sec.crits.map(c => {
+    const name = `${u.id}|${c.id}`;
+    return `<div class="q" role="radiogroup" aria-label="${esc(u.name)} - ${esc(c.name)}">
+      ${sec.crits.length > 1 || c.desc ? `<div class="q-label">${esc(c.name)}</div><div class="q-desc">${esc(c.desc)}</div>` : ''}
+      <div class="scale">${S.scaleLabels.map((l, i) => `<label><input type="radio" name="${esc(name)}" value="${i+1}" ${a[c.id]===i+1?'checked':''}><span><b>${i+1}</b><small>${esc(l)}</small></span></label>`).join('')}</div></div>`;
+  }).join('');
+  let comment = '';
+  if (S.commentEnabled){
+    const open = openComments.has(u.id) || (a.comment || '').length > 0;
+    comment = open ? `<div class="comment">
+        <label for="cm-${esc(u.id)}">${esc(S.commentLabel)}</label>
+        <textarea id="cm-${esc(u.id)}" data-unit="${esc(u.id)}" maxlength="${maxLen}" placeholder="${esc(S.commentPlaceholder)}">${esc(a.comment || '')}</textarea>
+        <div class="count"><span>${(a.comment||'').length}</span> / ${maxLen}자</div></div>`
+      : `<button class="cm-toggle" data-open="${esc(u.id)}">+ 의견 남기기 (선택)</button>`;
+  }
   return `<section class="card" id="card-${esc(u.id)}">
-    <div class="card-h"><h3>${esc(u.name)}</h3>
-      <span>${u.major ? '<span class="tag major">주요 업무</span>' : ''} <span class="tag ok" data-ok hidden>완료</span></span></div>
-    <div class="frags">포함 업무: ${u.fragments.map(id => esc(frag(id)?.name || id)).join(', ')}</div>
+    <div class="card-h"><span class="num">${n}</span><h3>${esc(u.name)}</h3><span class="state">✓ 완료</span></div>
+    <div class="frags">${u.fragments.map(id => `<span>${esc(frag(id)?.name || id)}</span>`).join('')}</div>
     ${qs}${comment}</section>`;
 }
 
@@ -172,21 +291,45 @@ function markCard(u){
   const ok = isComplete(u);
   el.classList.toggle('complete', ok);
   if (ok) el.classList.remove('missing');
-  el.querySelector('[data-ok]').hidden = !ok;
 }
-function updateProgress(){
-  const done = units.filter(isComplete).length;
-  document.getElementById('progBar').style.width = (units.length ? done / units.length * 100 : 0) + '%';
-  document.getElementById('progTxt').textContent = `${done} / ${units.length} 완료`;
+
+function doneView(){
+  return `<section class="done"><div class="mark">✓</div><h2>제출했습니다</h2><p>${esc(S.closingMessage || '응답해 주셔서 감사합니다.')}</p></section>`;
 }
+
+/* ---------- 이동 ---------- */
+function go(to){
+  step = to; save(); render(); window.scrollTo(0, 0);
+}
+function showMissing(sec){
+  const missing = sec.units.filter(u => !isComplete(u));
+  if (!missing.length) return false;
+  missing.forEach(u => document.getElementById('card-' + u.id)?.classList.add('missing'));
+  const msg = document.getElementById('msg');
+  msg.className = 'msg err';
+  msg.textContent = `아직 답하지 않은 ${sec.name}가 ${missing.length}개 있습니다.`;
+  document.getElementById('card-' + missing[0].id).scrollIntoView({behavior:'smooth', block:'start'});
+  return true;
+}
+document.getElementById('nextBtn').addEventListener('click', () => {
+  if (step === 'intro') return go('major');
+  if (step === 'major'){ if (!showMissing(SECTIONS.major)) go('other'); return; }
+  if (step === 'other'){
+    if (showMissing(SECTIONS.major)) return go('major');
+    if (!showMissing(SECTIONS.other)) submit();
+  }
+});
+document.getElementById('prevBtn').addEventListener('click', () => go(step === 'other' ? 'major' : 'intro'));
+document.getElementById('steps').addEventListener('click', e => {
+  const b = e.target.closest('[data-step]'); if (b && !b.disabled && b.dataset.step !== step) go(b.dataset.step);
+});
 
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.type !== 'radio') return;
   const [uid, cid] = el.name.split('|');
-  (A[uid] = A[uid] || {})[cid] = el.value === 'x' ? 'x' : +el.value;
-  save(); markCard(units.find(u => u.id === uid)); updateProgress();
-  document.getElementById('msg').textContent = '';
+  (A[uid] = A[uid] || {})[cid] = +el.value;
+  save(); markCard(units.find(u => u.id === uid)); renderChrome();
 });
 document.addEventListener('input', e => {
   const el = e.target; if (!el.dataset.unit) return;
@@ -194,16 +337,19 @@ document.addEventListener('input', e => {
   el.parentElement.querySelector('.count span').textContent = el.value.length;
   save();
 });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-open]'); if (!b) return;
+  const id = b.dataset.open; openComments.add(id);
+  const card = document.getElementById('card-' + id);
+  const u = units.find(x => x.id === id), sec = u.major ? SECTIONS.major : SECTIONS.other;
+  const n = card.querySelector('.num').textContent;
+  card.outerHTML = unitCard(u, n, sec); markCard(u);
+  document.getElementById('cm-' + id)?.focus();
+});
 
+/* ---------- 제출 ---------- */
 async function submit(){
-  const missing = units.filter(u => !isComplete(u));
-  const msg = document.getElementById('msg');
-  if (missing.length){
-    missing.forEach(u => document.getElementById('card-' + u.id).classList.add('missing'));
-    msg.textContent = `아직 답하지 않은 업무가 ${missing.length}개 있습니다. 빨간 테두리를 확인해 주세요.`;
-    document.getElementById('card-' + missing[0].id).scrollIntoView({behavior:'smooth', block:'center'});
-    return;
-  }
+  const msg = document.getElementById('msg'), btn = document.getElementById('nextBtn');
   const payload = {
     survey: D.meta.title, version: D.meta.updated,
     criteria: D.criteria.map(c => ({id: c.id, name: c.name, weight: c.weight, scope: c.scope})),
@@ -214,13 +360,11 @@ async function submit(){
     })
   };
   if (preview){
-    const comments = payload.answers.filter(r => r.comment).length;
-    msg.style.color = 'var(--muted)';
-    msg.textContent = `미리보기 모드라 전송하지 않았습니다. (업무 ${payload.answers.length}개 응답, 의견 ${comments}개 작성)`;
+    msg.className = 'msg';
+    msg.textContent = `미리보기 모드라 전송하지 않았습니다. (업무 ${payload.answers.length}개, 의견 ${payload.answers.filter(r => r.comment).length}개)`;
     console.log('survey payload', payload);
     return;
   }
-  const btn = document.getElementById('submitBtn');
   btn.disabled = true; btn.textContent = '보내는 중…';
   try {
     // text/plain 으로 보내야 Apps Script가 추가 확인 요청(preflight) 없이 받는다
@@ -228,15 +372,12 @@ async function submit(){
     const out = await res.json();
     if (!out.ok) throw new Error(out.error || '저장하지 못했습니다.');
     store.set(DONE, new Date().toISOString()); store.del(DRAFT);
-    document.getElementById('app').innerHTML = doneView(); window.scrollTo(0, 0);
+    step = 'done'; render(); window.scrollTo(0, 0);
   } catch (err) {
     btn.disabled = false; btn.textContent = '제출하기';
-    msg.style.color = '';
+    msg.className = 'msg err';
     msg.textContent = '전송하지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요. 답한 내용은 그대로 남아 있습니다.' + (err && err.message ? ` (${err.message})` : '');
   }
-}
-function doneView(){
-  return `<section class="done"><h2>제출했습니다</h2><p>${esc(S.closingMessage || '응답해 주셔서 감사합니다.')}</p></section>`;
 }
 
 render();

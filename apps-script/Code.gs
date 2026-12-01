@@ -16,7 +16,7 @@
 
 var SHEET = { resp: '응답', comment: '의견', sub: '제출', crit: '항목', summary: '요약' };
 var HEADERS = {
-  resp: ['제출ID', '제출시각', '데이터버전', '단위ID', '단위명', '주요업무', '항목ID', '항목', '점수', '잘모름'],
+  resp: ['제출ID', '제출시각', '데이터버전', '단위ID', '단위명', '주요업무', '항목ID', '항목', '점수'],
   comment: ['제출ID', '제출시각', '단위ID', '단위명', '의견'],
   sub: ['제출ID', '제출시각', '데이터버전', '응답한 업무 수', '의견 수'],
   crit: ['항목ID', '항목', '적용', '가중치']
@@ -63,8 +63,7 @@ function doPost(e) {
     p.answers.forEach(function (a) {
       Object.keys(a.scores).forEach(function (cid) {
         var v = a.scores[cid];
-        rows.push([id, now, version, text_(a.unit), text_(a.name), a.major ? '주요' : '', text_(cid), critName[cid] || text_(cid),
-          v === 'x' ? '' : Number(v), v === 'x']);
+        rows.push([id, now, version, text_(a.unit), text_(a.name), a.major ? '주요' : '', text_(cid), critName[cid] || text_(cid), Number(v)]);
       });
       var cm = String(a.comment || '').trim();
       if (cm) comments.push([id, now, text_(a.unit), text_(a.name), safe_(cm.slice(0, LIMITS.comment))]);
@@ -101,19 +100,19 @@ function updateSummary() {
   ensureSheet_(ss, SHEET.comment, HEADERS.comment).getDataRange().getValues().slice(1)
     .forEach(function (r) { if (r[2] !== '') commentCount[r[2]] = (commentCount[r[2]] || 0) + 1; });
 
-  // 단위 → 항목 → {합, 점수 개수, 모름 개수}, 단위 → 응답한 제출ID 집합
+  // 단위 → 항목 → {합, 점수 개수}, 단위 → 응답한 제출ID 집합
   var units = {}, order = [];
   data.forEach(function (r) {
     var uid = String(r[3]);
     if (!units[uid]) { units[uid] = { name: r[4], major: r[5], c: {}, who: {} }; order.push(uid); }
     var u = units[uid]; u.name = r[4]; u.major = r[5]; u.who[r[0]] = true;
-    var s = u.c[r[6]] || (u.c[r[6]] = { sum: 0, n: 0, unk: 0 });
-    if (r[9] === true || r[9] === 'TRUE') s.unk++; else if (r[8] !== '') { s.sum += Number(r[8]); s.n++; }
+    var s = u.c[r[6]] || (u.c[r[6]] = { sum: 0, n: 0 });
+    if (r[8] !== '') { s.sum += Number(r[8]); s.n++; }
   });
   order.sort();
 
   var head = ['단위ID', '단위명', '주요업무', '응답자 수', '곤란도 점수'];
-  crits.forEach(function (c) { head.push(c.name + ' 평균', c.name + ' 응답', c.name + ' 잘모름'); });
+  crits.forEach(function (c) { head.push(c.name + ' 평균', c.name + ' 응답 수'); });
   head.push('의견 수');
 
   var table = order.map(function (uid) {
@@ -121,9 +120,9 @@ function updateSummary() {
     var row = [uid, u.name, u.major, Object.keys(u.who).length, ''];
     crits.forEach(function (c) {
       var s = u.c[c.id];
-      if (!s) { row.push('', '', ''); return; }
+      if (!s) { row.push('', ''); return; }
       var avg = s.n ? s.sum / s.n : '';
-      row.push(avg === '' ? '' : round_(avg), s.n, s.unk);
+      row.push(avg === '' ? '' : round_(avg), s.n);
       if (avg !== '' && c.weight > 0) { wsum += c.weight; ssum += c.weight * avg; }
     });
     row[4] = wsum ? round_(ssum / wsum) : '';
@@ -134,7 +133,7 @@ function updateSummary() {
   sum.clearContents();
   sum.getRange(1, 1).setValue('총 제출 ' + submissions + '건 · 계산 시각 ' +
     Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'));
-  sum.getRange(2, 1).setValue('곤란도 점수 = 항목별 평균(1~5점)을 가중치로 평균한 값. 잘 모름은 계산에서 뺌.');
+  sum.getRange(2, 1).setValue('곤란도 점수 = 항목별 평균(1~5점)을 가중치로 평균한 값. 2027학년도 업무분장 편성의 기초 데이터.');
   sum.getRange(4, 1, 1, head.length).setValues([head]).setFontWeight('bold');
   if (table.length) sum.getRange(5, 1, table.length, head.length).setValues(table);
   sum.setFrozenRows(4);
@@ -151,7 +150,7 @@ function check_(p) {
     if (!a || typeof a.unit !== 'string' || !a.scores || typeof a.scores !== 'object') throw new Error('업무 응답 형식이 올바르지 않습니다.');
     Object.keys(a.scores).forEach(function (k) {
       var v = a.scores[k];
-      if (!(v === 'x' || (typeof v === 'number' && v >= 1 && v <= 5 && Math.floor(v) === v))) throw new Error('점수는 1~5 또는 잘 모름이어야 합니다.');
+      if (!(typeof v === 'number' && v >= 1 && v <= 5 && Math.floor(v) === v)) throw new Error('점수는 1~5 사이의 정수여야 합니다.');
     });
   });
 }
@@ -162,6 +161,12 @@ function ensureSheet_(ss, name, headers) {
   if (sh.getLastRow() === 0) {
     sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
     sh.setFrozenRows(1);
+  } else {
+    // 열 구성이 바뀐 경우 제목 줄만 새로 맞춘다 (기존 응답 줄은 그대로)
+    var width = Math.max(sh.getLastColumn(), headers.length);
+    var cur = sh.getRange(1, 1, 1, width).getValues()[0];
+    var want = headers.concat(new Array(width - headers.length).fill(''));
+    if (cur.join('\u0001') !== want.join('\u0001')) sh.getRange(1, 1, 1, width).setValues([want]).setFontWeight('bold');
   }
   return sh;
 }
