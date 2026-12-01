@@ -1,0 +1,19 @@
+# 학교 내부 원본 문서
+*.hwp
+*.hwpx
+*.xlsx
+*.docx
+*.pdf
+
+# 예전 초안
+업무목록_파편화_초안.md
+
+# Apps Script 연결 정보 (시트·스크립트 ID, 로그인 정보)
+apps-script/.clasp.json
+apps-script/내부정보.md
+.clasprc.json
+
+# 기타
+.claude/
+Thumbs.db
+desktop.ini

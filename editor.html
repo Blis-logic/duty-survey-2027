@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무분장 편집기</title>
+<script src="data/tasks.js"></script>
+<style>
+:root{
+  --bg:#f6f5f2; --panel:#ffffff; --ink:#1d1d1b; --muted:#6b6a65; --line:#e3e1db;
+  --accent:#1f5f8b; --accent-soft:#e6eff6; --major:#b4521d; --major-soft:#fbece3;
+  --ok:#2e7d4f; --warn:#a86b00; --warn-soft:#fff4dc; --err:#b3261e; --err-soft:#fde8e6;
+  --radius:8px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:10;background:var(--panel);border-bottom:1px solid var(--line)}
+.bar{max-width:1200px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:17px;margin:0 12px 0 0}
+.file{color:var(--muted);font-size:12px}
+.spacer{flex:1}
+.status{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent)}
+.status.dirty{background:var(--warn-soft);color:var(--warn)}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:5px 11px;cursor:pointer}
+.btn:hover{border-color:#bdbab2}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.danger{color:var(--err)}
+.btn.sm{padding:2px 8px;font-size:12px}
+nav{max-width:1200px;margin:0 auto;padding:0 16px;display:flex;gap:2px;overflow-x:auto}
+nav button{border:0;background:none;padding:8px 12px;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap;color:var(--muted)}
+nav button.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+.badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:99px;font-size:11px;background:var(--line);color:var(--muted);margin-left:4px;text-align:center}
+.badge.err{background:var(--err);color:#fff}.badge.warn{background:var(--warn);color:#fff}
+main{max-width:1200px;margin:0 auto;padding:16px}
+.summary{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px}
+.stat b{font-size:18px;display:block}
+.stat span{font-size:12px;color:var(--muted)}
+.notice{background:var(--accent-soft);border-radius:var(--radius);padding:10px 12px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+section.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:14px}
+.card-h{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.code{font-weight:700;background:var(--ink);color:#fff;border-radius:5px;padding:1px 7px;font-size:12px}
+.card-b{padding:8px 12px}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;color:var(--muted);font-weight:500;text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}
+td{padding:3px 6px;border-bottom:1px solid #f0eee9;vertical-align:middle}
+tr:last-child td{border-bottom:0}
+input[type=text],input:not([type]),textarea,select{width:100%;border:1px solid transparent;background:transparent;border-radius:5px;padding:4px 6px}
+input[type=text]:hover,input:not([type]):hover,textarea:hover,select:hover{border-color:var(--line)}
+input[type=text]{border-bottom:1px dashed #cfccc4;border-radius:5px 5px 0 0}
+input[type=text]:hover{background:#fbfaf7}
+.chip .nm{cursor:text;border-bottom:1px dashed transparent}
+.chip .nm:hover{border-bottom-color:var(--accent);color:var(--accent)}
+.chip .nm::after{content:" ✎";font-size:11px;opacity:0;color:var(--accent)}
+.chip .nm:hover::after{opacity:1}
+.chip input.rn{width:auto;min-width:160px;border:1px solid var(--accent);border-radius:4px;padding:0 5px;background:#fff}
+.hint{font-size:12px;color:var(--muted);margin:-6px 0 12px}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--accent);background:#fff}
+input[type=number]{width:70px;border:1px solid var(--line);border-radius:5px;padding:4px 6px}
+textarea{resize:vertical;min-height:54px;border-color:var(--line)}
+.id{font-family:Consolas,monospace;font-size:12px;color:var(--muted);white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.chip{display:inline-flex;gap:4px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:99px;padding:1px 4px 1px 9px;font-size:12.5px}
+.chip .x{border:0;background:none;cursor:pointer;color:var(--muted);padding:0 4px;font-size:14px;line-height:1}
+.chip .x:hover{color:var(--err)}
+.chip .x.del{font-size:11px;opacity:.35;padding:0 3px}
+.chip:hover .x.del{opacity:.8}
+.chip .x.del:hover{opacity:1}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:8px;padding:9px 14px;display:none;gap:12px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.2);z-index:20;max-width:calc(100vw - 32px)}
+#toast.show{display:flex}
+#toast button{background:none;border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:5px;padding:2px 10px;cursor:pointer}
+.btn:disabled{opacity:.4;cursor:default}
+.chip.multi{border-color:var(--warn);background:var(--warn-soft)}
+.add-sel{width:auto;max-width:260px;border:1px dashed var(--line);font-size:12.5px;color:var(--muted)}
+.units{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:10px}
+.unit{border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px;background:#fff}
+.unit.major{border-color:var(--major);box-shadow:inset 3px 0 0 var(--major)}
+.unit-h{display:flex;gap:6px;align-items:center}
+.unit-h input[type=text]{font-weight:600}
+.tog{display:inline-flex;gap:4px;align-items:center;font-size:12px;white-space:nowrap;cursor:pointer;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}
+.tog.on{background:var(--major-soft);border-color:var(--major);color:var(--major);font-weight:600}
+.tog input{margin:0}
+.row{display:flex;gap:6px;align-items:center;margin-top:6px}
+.row label{font-size:12px;color:var(--muted);white-space:nowrap}
+.muted{color:var(--muted);font-size:12px}
+.issue{display:flex;gap:8px;padding:7px 10px;border-radius:6px;margin-bottom:6px;align-items:flex-start}
+.issue.err{background:var(--err-soft)}.issue.warn{background:var(--warn-soft)}
+.issue .lv{font-weight:700;font-size:12px;white-space:nowrap}
+.issue.err .lv{color:var(--err)}.issue.warn .lv{color:var(--warn)}
+.empty{padding:24px;text-align:center;color:var(--muted)}
+.unitsel{min-width:150px}
+@media (max-width:700px){
+  .hide-sm{display:none}
+  .units{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1>업무분장 편집기</h1>
+    <span class="file" id="fileName"></span>
+    <span class="spacer"></span>
+    <span class="status" id="status"></span>
+    <button class="btn" data-act="undo" id="undoBtn" title="Ctrl+Z">↶ 되돌리기</button>
+    <button class="btn" data-act="open">파일 열기</button>
+    <button class="btn primary" data-act="save" title="Ctrl+S">저장</button>
+    <button class="btn" data-act="export-md">마크다운 내보내기</button>
+  </div>
+  <nav id="tabs"></nav>
+</header>
+<main id="main"></main>
+<input type="file" id="fileInput" accept=".js,.json" hidden>
+<div id="toast" role="status"><span id="toastMsg"></span><button data-act="undo">되돌리기</button></div>
+
+<script>
+'use strict';
+const DRAFT_KEY = 'duty-editor-draft-v1';
+const TABS = [
+  ['fragments','파편 업무'],['units','측정 단위'],['bundles','배정 묶음'],
+  ['criteria','평가 항목'],['excluded','부장·설명'],['survey','설문 설정'],['rules','원칙'],['check','점검']
+];
+let D, fileHandle = null, fileName = 'data/tasks.js', dirty = false, tab = 'units', restored = null;
+
+const clone = o => JSON.parse(JSON.stringify(o));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = (n, w=2) => String(n).padStart(w, '0');
+const storage = {
+  get(k){ try { return localStorage.getItem(k); } catch { return null; } },
+  set(k,v){ try { localStorage.setItem(k,v); } catch {} },
+  del(k){ try { localStorage.removeItem(k); } catch {} }
+};
+
+/* ---------- 초기화 ---------- */
+function init(){
+  const base = window.TASK_DATA ? normalize(clone(window.TASK_DATA)) : emptyData();
+  const raw = storage.get(DRAFT_KEY);
+  D = base;
+  if (raw){
+    try {
+      const d = JSON.parse(raw);
+      if (JSON.stringify(d.data) !== JSON.stringify(base)){ D = normalize(d.data); dirty = true; restored = d.at; }
+    } catch {}
+  }
+  try { const t = storage.get('duty-editor-tab'); if (t && TABS.some(x=>x[0]===t)) tab = t; } catch {}
+  render();
+}
+function defaultSurvey(){
+  return {endpoint:'', intro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'], unknownLabel:'잘 모름',
+    commentEnabled:true, commentLabel:'이 업무에 대한 의견 (선택)', commentPlaceholder:'', commentMaxLength:500, closingMessage:''};
+}
+function normalize(d){ d.survey = Object.assign(defaultSurvey(), d.survey || {}); return d; }
+function emptyData(){
+  return {meta:{title:'',source:'',updated:''},survey:defaultSurvey(),rules:[],majorRules:[],criteria:[],excluded:[],groups:[],fragments:[],units:[],bundles:[]};
+}
+
+/* ---------- 조회 도우미 ---------- */
+const frag = id => D.fragments.find(f => f.id === id);
+const unitsOf = fid => D.units.filter(u => u.fragments.includes(fid));
+const bundlesOf = fid => D.bundles.filter(b => b.fragments.includes(fid));
+const groupLabel = code => { const g = D.groups.find(x=>x.code===code); return g ? `${g.dept} · ${g.role}` : ''; };
+function nextFragId(group){
+  const nums = D.fragments.filter(f=>f.group===group).map(f=>parseInt(f.id.split('-')[1],10)||0);
+  return `${group}-${pad((nums.length?Math.max(...nums):0)+1)}`;
+}
+function nextId(list, prefix){
+  const nums = list.map(x=>parseInt(String(x.id).replace(/\D/g,''),10)||0);
+  return prefix + pad((nums.length?Math.max(...nums):0)+1);
+}
+
+/* ---------- 실행 취소 ---------- */
+let history = [], pendingSnap = null, toastTimer = null;
+function snap(){
+  const s = JSON.stringify(D);
+  if (history[history.length-1] !== s) history.push(s);
+  if (history.length > 100) history.shift();
+}
+function undo(){
+  const cur = JSON.stringify(D);
+  while (history.length && history[history.length-1] === cur) history.pop();
+  if (!history.length) return;
+  D = JSON.parse(history.pop());
+  hideToast(); changed();
+}
+function showToast(msg){
+  document.getElementById('toastMsg').textContent = msg;
+  const t = document.getElementById('toast'); t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 7000);
+}
+function hideToast(){ document.getElementById('toast').classList.remove('show'); }
+
+/* ---------- 변경 처리 ---------- */
+function changed(rerender=true){
+  dirty = true;
+  storage.set(DRAFT_KEY, JSON.stringify({data:D, at:Date.now()}));
+  if (rerender) render(); else renderChrome();
+}
+
+/* ---------- 점검 ---------- */
+function validate(){
+  const out = [];
+  const ids = new Set();
+  D.fragments.forEach(f => {
+    if (ids.has(f.id)) out.push({lv:'err', tab:'fragments', msg:`파편 ID ${f.id}가 중복됩니다.`});
+    ids.add(f.id);
+    const us = unitsOf(f.id);
+    if (!us.length) out.push({lv:'err', tab:'units', msg:`${f.id} ${f.name}: 어느 측정 단위에도 속하지 않아 설문에 나오지 않습니다.`});
+    if (us.length > 1) out.push({lv:'err', tab:'units', msg:`${f.id} ${f.name}: 측정 단위 ${us.map(u=>u.id).join(', ')}에 중복으로 들어 있습니다.`});
+    if (!f.name.trim()) out.push({lv:'warn', tab:'fragments', msg:`${f.id}: 업무명이 비어 있습니다.`});
+  });
+  D.units.forEach(u => {
+    if (!u.fragments.length) out.push({lv:'warn', tab:'units', msg:`${u.id} ${u.name}: 파편이 없는 빈 단위입니다.`});
+    const gs = [...new Set(u.fragments.map(id => frag(id)?.group).filter(Boolean))];
+    if (gs.length > 1) out.push({lv:'err', tab:'units', msg:`${u.id} ${u.name}: 상위 분류가 다른 파편(${gs.join(', ')})이 섞여 있습니다.`});
+    u.fragments.forEach(id => { if (!frag(id)) out.push({lv:'err', tab:'units', msg:`${u.id}: 없는 파편 ${id}를 가리킵니다.`}); });
+    if (u.major && !String(u.reason||'').trim()) out.push({lv:'warn', tab:'units', msg:`${u.id} ${u.name}: 주요 업무인데 선정 근거가 비어 있습니다.`});
+    if (!u.name.trim()) out.push({lv:'warn', tab:'units', msg:`${u.id}: 단위 이름이 비어 있습니다.`});
+  });
+  D.bundles.forEach(b => {
+    b.fragments.forEach(id => { if (!frag(id)) out.push({lv:'err', tab:'bundles', msg:`묶음 ${b.name}: 없는 파편 ${id}를 가리킵니다.`}); });
+    if (!b.fragments.length) out.push({lv:'warn', tab:'bundles', msg:`묶음 ${b.name || b.id}: 파편이 없습니다.`});
+  });
+  if (!D.criteria.some(c=>c.scope==='major')) out.push({lv:'warn', tab:'criteria', msg:'주요 업무 평가 항목이 없습니다.'});
+  if (!D.criteria.some(c=>c.scope==='other')) out.push({lv:'warn', tab:'criteria', msg:'그 외 업무 평가 항목이 없습니다.'});
+  return out;
+}
+
+/* ---------- 렌더 ---------- */
+function renderChrome(){
+  const issues = validate();
+  const errs = issues.filter(i=>i.lv==='err').length, warns = issues.length - errs;
+  document.getElementById('tabs').innerHTML = TABS.map(([k,l]) => {
+    let b = '';
+    if (k==='check' && issues.length) b = `<span class="badge ${errs?'err':'warn'}">${issues.length}</span>`;
+    else if (k==='fragments') b = `<span class="badge">${D.fragments.length}</span>`;
+    else if (k==='units') b = `<span class="badge">${D.units.length}</span>`;
+    else if (k==='bundles') b = `<span class="badge">${D.bundles.length}</span>`;
+    return `<button class="${k===tab?'on':''}" data-act="tab" data-arg="${k}">${l}${b}</button>`;
+  }).join('');
+  const st = document.getElementById('status');
+  st.textContent = dirty ? '저장 안 됨' : '저장됨';
+  st.className = 'status' + (dirty ? ' dirty' : '');
+  document.getElementById('fileName').textContent = fileName;
+  document.getElementById('undoBtn').disabled = !history.some(h => h !== JSON.stringify(D));
+  document.title = (dirty ? '● ' : '') + '업무분장 편집기';
+}
+
+function render(){
+  renderChrome();
+  const views = {fragments:viewFragments, units:viewUnits, bundles:viewBundles, criteria:viewCriteria, excluded:viewExcluded, survey:viewSurvey, rules:viewRules, check:viewCheck};
+  const y = window.scrollY;
+  const hint = ['fragments','units','bundles'].includes(tab) ? HINT : '';
+  document.getElementById('main').innerHTML = (restored ? restoredNotice() : '') + summary() + hint + views[tab]();
+  window.scrollTo(0, y);
+}
+
+function restoredNotice(){
+  return `<div class="notice">브라우저에 임시 저장된 편집본(${new Date(restored).toLocaleString('ko-KR')})을 불러왔습니다. 파일에는 아직 저장되지 않았습니다.
+    <span class="spacer"></span>
+    <button class="btn sm" data-act="dismiss-restore">확인</button>
+    <button class="btn sm danger" data-act="discard-draft">파일 내용으로 되돌리기</button></div>`;
+}
+
+function summary(){
+  const major = D.units.filter(u=>u.major).length, other = D.units.length - major;
+  const mc = D.criteria.filter(c=>c.scope==='major').length, oc = D.criteria.filter(c=>c.scope==='other').length;
+  return `<div class="summary">
+    <div class="stat"><b>${D.fragments.length}</b><span>파편 업무</span></div>
+    <div class="stat"><b>${D.units.length}</b><span>측정 단위</span></div>
+    <div class="stat"><b>${major}</b><span>주요 업무 (항목 ${mc}개)</span></div>
+    <div class="stat"><b>${other}</b><span>그 외 업무 (항목 ${oc}개)</span></div>
+    <div class="stat"><b>${major*mc + other*oc}</b><span>교사 1인 체크 수</span></div>
+    <div class="stat"><b>${D.bundles.length}</b><span>배정 묶음</span></div>
+  </div>`;
+}
+
+function groupHeader(g, extra=''){
+  return `<div class="card-h"><span class="code">${esc(g.code)}</span>
+    <input type="text" style="width:200px" value="${esc(g.dept)}" data-b="groups|${esc(g.code)}|dept" placeholder="부서">
+    <input type="text" style="width:160px" value="${esc(g.role)}" data-b="groups|${esc(g.code)}|role" placeholder="담당">
+    <span class="spacer"></span>${extra}</div>`;
+}
+
+const nameSpan = (id, f) => f ? `<span class="nm" data-rename="${esc(id)}" title="눌러서 업무 이름 바꾸기">${esc(f.name)}</span>` : '(없는 파편)';
+const HINT = '<p class="hint">✎ 이름 칸이나 업무 칩의 이름을 누르면 바로 고칠 수 있습니다. 칩에서 Enter로 확정, Esc로 취소합니다.</p>';
+
+function startRename(span){
+  const id = span.dataset.rename, f = frag(id); if (!f) return;
+  const inp = document.createElement('input');
+  inp.type = 'text'; inp.className = 'rn'; inp.value = f.name;
+  inp.style.width = Math.max(160, span.offsetWidth + 40) + 'px';
+  let done = false;
+  const finish = ok => {
+    if (done) return; done = true;
+    const v = inp.value.trim();
+    if (ok && v && v !== f.name){ snap(); f.name = v; changed(); } else render();
+  };
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter'){ e.preventDefault(); finish(true); }
+    else if (e.key === 'Escape'){ e.preventDefault(); finish(false); }
+  });
+  inp.addEventListener('blur', () => finish(true));
+  span.replaceWith(inp); inp.focus(); inp.select();
+}
+
+function viewFragments(){
+  return D.groups.map(g => {
+    const fs = D.fragments.filter(f=>f.group===g.code);
+    const unitOpts = D.units.filter(u=>u.group===g.code);
+    const rows = fs.map(f => {
+      const us = unitsOf(f.id), cur = us[0]?.id || '';
+      const bs = bundlesOf(f.id);
+      return `<tr>
+        <td class="id">${esc(f.id)}</td>
+        <td><input type="text" value="${esc(f.name)}" data-b="fragments|${esc(f.id)}|name"></td>
+        <td class="hide-sm"><input type="text" value="${esc(f.origin)}" data-b="fragments|${esc(f.id)}|origin"></td>
+        <td class="hide-sm"><input type="text" value="${esc(f.note)}" data-b="fragments|${esc(f.id)}|note" placeholder="비고"></td>
+        <td><select class="unitsel" data-act="set-unit" data-arg="${esc(f.id)}">
+          <option value="">(단위 없음)</option>
+          ${unitOpts.map(u=>`<option value="${esc(u.id)}" ${u.id===cur?'selected':''}>${esc(u.id)} ${esc(u.name)}</option>`).join('')}
+          <option value="__new">+ 새 단위로 분리</option></select></td>
+        <td class="hide-sm muted">${bs.map(b=>esc(b.name)).join(', ')}</td>
+        <td><button class="btn sm danger" data-act="del-frag" data-arg="${esc(f.id)}" title="삭제">삭제</button></td>
+      </tr>`;
+    }).join('');
+    const delG = fs.length ? '' : `<button class="btn sm danger" data-act="del-group" data-arg="${esc(g.code)}">분류 삭제</button>`;
+    return `<section class="card">${groupHeader(g, `<button class="btn sm" data-act="add-frag" data-arg="${esc(g.code)}">+ 파편 추가</button>${delG}`)}
+      <div class="card-b">${fs.length ? `<table><thead><tr><th>ID</th><th>업무명</th><th class="hide-sm">2026 원문</th><th class="hide-sm">비고</th><th>측정 단위</th><th class="hide-sm">배정 묶음</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">파편이 없습니다.</div>'}</div></section>`;
+  }).join('') + `<button class="btn" data-act="add-group">+ 상위 분류 추가</button>`;
+}
+
+function viewUnits(){
+  return D.groups.map(g => {
+    const us = D.units.filter(u=>u.group===g.code);
+    const groupFrags = D.fragments.filter(f=>f.group===g.code);
+    const loose = groupFrags.filter(f=>!unitsOf(f.id).length);
+    const cards = us.map((u, i) => {
+      const candidates = groupFrags.filter(f=>!u.fragments.includes(f.id));
+      const chips = u.fragments.map(id => {
+        const f = frag(id);
+        return `<span class="chip" title="${esc(f?.origin||'')}"><span class="id">${esc(id)}</span> ${nameSpan(id, f)}<button class="x" data-act="unit-rm" data-arg="${esc(u.id)}|${esc(id)}" title="이 단위에서 빼기 (업무는 남음)">×</button>${f ? `<button class="x del" data-act="del-frag" data-arg="${esc(id)}" title="업무 삭제">🗑</button>` : ''}</span>`;
+      }).join('');
+      const add = candidates.length ? `<select class="add-sel" data-act="unit-add" data-arg="${esc(u.id)}"><option value="">+ 파편 넣기</option>${candidates.map(f=>{
+        const from = unitsOf(f.id)[0]; return `<option value="${esc(f.id)}">${esc(f.id)} ${esc(f.name)}${from?` (${from.id}에서 이동)`:''}</option>`;}).join('')}</select>` : '';
+      return `<div class="unit ${u.major?'major':''}">
+        <div class="unit-h"><span class="id">${esc(u.id)}</span>
+          <input type="text" value="${esc(u.name)}" data-b="units|${esc(u.id)}|name">
+          <label class="tog ${u.major?'on':''}"><input type="checkbox" ${u.major?'checked':''} data-b="units|${esc(u.id)}|major">주요</label>
+        </div>
+        <div class="chips" style="margin-top:6px">${chips}${add}</div>
+        ${u.major ? `<div class="row"><label>선정 근거</label><input type="text" value="${esc(u.reason)}" data-b="units|${esc(u.id)}|reason" placeholder="예: 1, 2 (원칙 탭의 주요 업무 기준 번호)"></div>` : ''}
+        <div class="row"><span class="spacer"></span>
+          <button class="btn sm" data-act="unit-move" data-arg="${esc(u.id)}|-1" ${i===0?'disabled':''} title="위로">↑</button>
+          <button class="btn sm" data-act="unit-move" data-arg="${esc(u.id)}|1" ${i===us.length-1?'disabled':''} title="아래로">↓</button>
+          <button class="btn sm danger" data-act="del-unit" data-arg="${esc(u.id)}">단위 삭제</button></div>
+      </div>`;
+    }).join('');
+    const looseHtml = loose.length ? `<div class="issue err" style="margin-bottom:10px"><span class="lv">단위 없음</span><span>${loose.map(f=>`${esc(f.id)} ${esc(f.name)}`).join(', ')}</span></div>` : '';
+    return `<section class="card">${groupHeader(g, `<button class="btn sm" data-act="add-unit" data-arg="${esc(g.code)}">+ 단위 추가</button>`)}
+      <div class="card-b">${looseHtml}${us.length ? `<div class="units">${cards}</div>` : '<div class="empty">단위가 없습니다.</div>'}</div></section>`;
+  }).join('');
+}
+
+function fragOptions(exclude){
+  return D.groups.map(g => {
+    const fs = D.fragments.filter(f=>f.group===g.code && !exclude.includes(f.id));
+    return fs.length ? `<optgroup label="${esc(g.code)} ${esc(g.role)}">${fs.map(f=>`<option value="${esc(f.id)}">${esc(f.id)} ${esc(f.name)}</option>`).join('')}</optgroup>` : '';
+  }).join('');
+}
+
+function viewBundles(){
+  const cards = D.bundles.map(b => {
+    const chips = b.fragments.map(id => {
+      const f = frag(id), multi = bundlesOf(id).length > 1;
+      return `<span class="chip ${multi?'multi':''}" title="${multi?'다른 묶음에도 속함: '+esc(bundlesOf(id).filter(x=>x!==b).map(x=>x.name).join(', ')):''}"><span class="id">${esc(id)}</span> ${nameSpan(id, f)}<button class="x" data-act="bundle-rm" data-arg="${esc(b.id)}|${esc(id)}" title="이 묶음에서 빼기 (업무는 남음)">×</button>${f ? `<button class="x del" data-act="del-frag" data-arg="${esc(id)}" title="업무 삭제">🗑</button>` : ''}</span>`;
+    }).join('');
+    return `<section class="card"><div class="card-h"><span class="code">${esc(b.id)}</span>
+      <input type="text" style="max-width:320px;font-weight:600" value="${esc(b.name)}" data-b="bundles|${esc(b.id)}|name">
+      <span class="muted">파편 ${b.fragments.length}개</span><span class="spacer"></span>
+      <button class="btn sm danger" data-act="del-bundle" data-arg="${esc(b.id)}">묶음 삭제</button></div>
+      <div class="card-b"><div class="chips">${chips}<select class="add-sel" data-act="bundle-add" data-arg="${esc(b.id)}"><option value="">+ 파편 넣기</option>${fragOptions(b.fragments)}</select></div></div></section>`;
+  }).join('');
+  return `<p class="muted">배정 묶음은 2027 분장표를 짤 때 함께 맡기는 업무 단위입니다. 상위 분류가 달라도 묶을 수 있고, 한 파편이 여러 묶음에 들어가면 노란색으로 표시됩니다(곤란도는 한 번만 합산).</p>
+    ${cards || '<div class="empty">묶음이 없습니다.</div>'}<button class="btn" data-act="add-bundle">+ 묶음 추가</button>`;
+}
+
+function viewCriteria(){
+  const rows = D.criteria.map(c => `<tr>
+    <td class="id">${esc(c.id)}</td>
+    <td><input type="text" value="${esc(c.name)}" data-b="criteria|${esc(c.id)}|name"></td>
+    <td><input type="text" value="${esc(c.desc)}" data-b="criteria|${esc(c.id)}|desc"></td>
+    <td><select data-b="criteria|${esc(c.id)}|scope"><option value="major" ${c.scope==='major'?'selected':''}>주요 업무</option><option value="other" ${c.scope==='other'?'selected':''}>그 외 업무</option></select></td>
+    <td><input type="number" min="0" step="0.1" value="${esc(c.weight)}" data-b="criteria|${esc(c.id)}|weight"></td>
+    <td><button class="btn sm danger" data-act="del-crit" data-arg="${esc(c.id)}">삭제</button></td></tr>`).join('');
+  return `<section class="card"><div class="card-h"><b>평가 항목</b><span class="muted">각 항목은 5점 척도 + '잘 모름'으로 묻습니다. 가중치는 결과 계산 때 씁니다.</span><span class="spacer"></span>
+    <button class="btn sm" data-act="add-crit">+ 항목 추가</button></div>
+    <div class="card-b"><table><thead><tr><th>ID</th><th>항목</th><th>설명(설문에 표시)</th><th>적용</th><th>가중치</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
+function viewExcluded(){
+  const cards = D.excluded.map((e, i) => `<section class="card"><div class="card-h">
+      <input type="text" style="width:200px;font-weight:600" value="${esc(e.dept)}" data-b="excluded|${i}|dept" placeholder="부서">
+      <input type="text" style="width:120px" value="${esc(e.role)}" data-b="excluded|${i}|role" placeholder="직책">
+      <span class="muted">측정 제외</span><span class="spacer"></span>
+      <button class="btn sm danger" data-act="del-excl" data-arg="${i}">삭제</button></div>
+    <div class="card-b"><div class="row"><label style="width:90px">업무(참고)</label><textarea data-b="excluded|${i}|tasks">${esc(e.tasks)}</textarea></div>
+    <div class="row"><label style="width:90px">설문 안내문</label><textarea data-b="excluded|${i}|surveyNote">${esc(e.surveyNote)}</textarea></div></div></section>`).join('');
+  return `<p class="muted">곤란도를 측정하지 않는 직책입니다. '설문 안내문'은 설문 첫 화면에 그대로 보여 줍니다.</p>${cards}<button class="btn" data-act="add-excl">+ 직책 추가</button>`;
+}
+
+function listEditor(key, title, help){
+  const items = D[key].map((r, i) => `<div class="row"><span class="id" style="width:22px">${i+1}.</span>
+    <input type="text" value="${esc(r)}" data-b="${key}|${i}|_"><button class="btn sm danger" data-act="del-item" data-arg="${key}|${i}">삭제</button></div>`).join('');
+  return `<section class="card"><div class="card-h"><b>${title}</b><span class="muted">${help}</span><span class="spacer"></span>
+    <button class="btn sm" data-act="add-item" data-arg="${key}">+ 추가</button></div><div class="card-b">${items || '<div class="empty">없음</div>'}</div></section>`;
+}
+
+function viewRules(){
+  return `<section class="card"><div class="card-h"><b>기본 정보</b></div><div class="card-b">
+    <div class="row"><label style="width:90px">설문 제목</label><input type="text" value="${esc(D.meta.title)}" data-b="meta||title"></div>
+    <div class="row"><label style="width:90px">원본 자료</label><input type="text" value="${esc(D.meta.source)}" data-b="meta||source"></div></div></section>`
+    + listEditor('rules', '설계 원칙', '업무 분류·묶음의 기준')
+    + listEditor('majorRules', '주요 업무 선정 기준', '측정 단위의 선정 근거에 이 번호를 씁니다');
+}
+
+function viewSurvey(){
+  const s = D.survey;
+  const row = (label, html) => `<div class="row" style="align-items:flex-start"><label style="width:120px;padding-top:5px">${label}</label><div style="flex:1">${html}</div></div>`;
+  return `<section class="card"><div class="card-h"><b>안내 문구</b><span class="muted">설문 첫 화면과 마지막 화면에 보입니다.</span></div><div class="card-b">
+      ${row('첫 화면 안내', `<textarea data-b="survey||intro">${esc(s.intro)}</textarea>`)}
+      ${row('제출 후 인사', `<textarea data-b="survey||closingMessage">${esc(s.closingMessage)}</textarea>`)}
+    </div></section>
+    <section class="card"><div class="card-h"><b>점수 보기</b><span class="muted">1점부터 5점까지 각 점수 아래에 보일 말</span></div><div class="card-b">
+      ${row('점수 이름', `<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px">${s.scaleLabels.map((l,i)=>`<div><span class="muted">${i+1}점</span><input type="text" value="${esc(l)}" data-b="scaleLabels|${i}|_"></div>`).join('')}</div>`)}
+      ${row('모를 때', `<input type="text" style="max-width:200px" value="${esc(s.unknownLabel)}" data-b="survey||unknownLabel">`)}
+    </div></section>
+    <section class="card"><div class="card-h"><b>업무별 의견 칸</b>
+      <label class="tog ${s.commentEnabled?'on':''}" style="margin-left:6px"><input type="checkbox" ${s.commentEnabled?'checked':''} data-b="survey||commentEnabled">사용</label>
+      <span class="muted">측정 단위마다 자유롭게 의견을 쓰는 칸을 둡니다(선택 응답).</span></div><div class="card-b">
+      ${row('칸 제목', `<input type="text" value="${esc(s.commentLabel)}" data-b="survey||commentLabel">`)}
+      ${row('입력 안내', `<textarea data-b="survey||commentPlaceholder">${esc(s.commentPlaceholder)}</textarea>`)}
+      ${row('최대 글자 수', `<input type="number" min="50" step="50" value="${esc(s.commentMaxLength)}" data-b="survey||commentMaxLength">`)}
+    </div></section>
+    <section class="card"><div class="card-h"><b>응답 전송 주소</b><span class="muted">구글 Apps Script 웹 앱 주소. 비어 있으면 설문은 미리보기 모드(전송 안 함)로 동작합니다.</span></div><div class="card-b">
+      ${row('주소', `<input type="text" value="${esc(s.endpoint)}" data-b="survey||endpoint" placeholder="https://script.google.com/macros/s/.../exec">`)}
+    </div></section>
+    <p class="muted">설문 화면은 같은 폴더의 survey.html입니다. 저장한 뒤 새로 고치면 바뀐 내용이 보입니다.</p>`;
+}
+
+function viewCheck(){
+  const issues = validate();
+  if (!issues.length) return `<div class="empty" style="color:var(--ok)">문제가 없습니다. 모든 파편이 정확히 하나의 측정 단위에 들어 있습니다.</div>`;
+  return issues.map(i => `<div class="issue ${i.lv}"><span class="lv">${i.lv==='err'?'오류':'주의'}</span><span style="flex:1">${esc(i.msg)}</span>
+    <button class="btn sm" data-act="tab" data-arg="${i.tab}">이동</button></div>`).join('');
+}
+
+/* ---------- 입력 바인딩 ---------- */
+function target(coll, key){
+  if (coll === 'meta') return D.meta;
+  if (coll === 'survey') return D.survey;
+  if (coll === 'excluded') return D.excluded[+key];
+  if (coll === 'groups') return D.groups.find(g=>g.code===key);
+  return D[coll].find(x=>x.id===key);
+}
+document.addEventListener('focusin', e => { if (e.target.dataset && e.target.dataset.b) pendingSnap = JSON.stringify(D); });
+function onBind(el, finalize){
+  // 칸 하나를 고치는 동안의 입력은 되돌리기 한 번으로 묶는다
+  if (pendingSnap){ if (history[history.length-1] !== pendingSnap) history.push(pendingSnap); pendingSnap = null; }
+  const [coll, key, field] = el.dataset.b.split('|');
+  if (coll === 'scaleLabels'){ D.survey.scaleLabels[+key] = el.value; changed(false); return; }
+  if (field === '_'){ D[coll][+key] = el.value; changed(false); return; }
+  const t = target(coll, key); if (!t) return;
+  if (el.type === 'checkbox') t[field] = el.checked;
+  else if (el.type === 'number') t[field] = el.value === '' ? 0 : parseFloat(el.value);
+  else t[field] = el.value;
+  changed(finalize);
+}
+document.addEventListener('input', e => { const el = e.target; if (el.dataset.b && el.tagName !== 'SELECT' && el.type !== 'checkbox') onBind(el, false); });
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.dataset.b){
+    // 이름 등 텍스트는 다른 화면(드롭다운·칩)에도 보이므로 입력을 마친 뒤 다시 그린다
+    onBind(el, true); return;
+  }
+  if (el.tagName === 'SELECT' && el.dataset.act){ act(el.dataset.act, el.dataset.arg, el.value); }
+});
+
+/* ---------- 동작 ---------- */
+document.addEventListener('click', e => {
+  const rn = e.target.closest('[data-rename]');
+  if (rn){ startRename(rn); return; }
+  const el = e.target.closest('button[data-act]');
+  if (el) act(el.dataset.act, el.dataset.arg);
+});
+document.getElementById('fileInput').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  loadText(await f.text(), f.name, null); e.target.value = '';
+});
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's'){ e.preventDefault(); save(); }
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !typing){ e.preventDefault(); undo(); }
+});
+window.addEventListener('beforeunload', e => { if (dirty){ e.preventDefault(); e.returnValue = ''; } });
+
+function removeFromUnits(fid){ D.units.forEach(u => u.fragments = u.fragments.filter(x=>x!==fid)); }
+
+const NON_EDIT = new Set(['tab','open','save','export-md','dismiss-restore','discard-draft','undo']);
+function act(a, arg, val){
+  if (!NON_EDIT.has(a)) snap();
+  switch (a){
+    case 'undo': return undo();
+    case 'tab': tab = arg; storage.set('duty-editor-tab', tab); render(); window.scrollTo(0,0); return;
+    case 'open': return openFile();
+    case 'save': return save();
+    case 'export-md': return exportMd();
+    case 'dismiss-restore': restored = null; render(); return;
+    case 'discard-draft':
+      if (!confirm('브라우저에 임시 저장된 편집 내용을 버리고 파일 내용으로 되돌릴까요?')) return;
+      storage.del(DRAFT_KEY); D = clone(window.TASK_DATA || emptyData()); dirty = false; restored = null; history = []; render(); return;
+
+    case 'add-frag': {
+      const id = nextFragId(arg);
+      D.fragments.push({id, group:arg, name:'새 업무', origin:'', note:''});
+      sortFragments(); changed(); return;
+    }
+    case 'del-frag': {
+      const f = frag(arg); if (!f) return;
+      D.fragments = D.fragments.filter(x=>x.id!==arg);
+      removeFromUnits(arg); D.bundles.forEach(b => b.fragments = b.fragments.filter(x=>x!==arg));
+      changed(); showToast(`업무 ${arg} '${f.name}'을(를) 삭제했습니다. 측정 단위·배정 묶음에서도 빠졌습니다.`); return;
+    }
+    case 'set-unit': {
+      const f = frag(arg);
+      removeFromUnits(arg);
+      if (val === '__new'){
+        const id = nextId(D.units, 'U');
+        D.units.push({id, group:f.group, name:f.name, major:false, reason:'', fragments:[arg]});
+        sortUnits();
+      } else if (val){
+        D.units.find(u=>u.id===val).fragments.push(arg); sortUnitFrags(val);
+      }
+      changed(); return;
+    }
+    case 'add-group': {
+      const code = (prompt('새 상위 분류 코드 (예: D1)') || '').trim().toUpperCase();
+      if (!code) return;
+      if (D.groups.some(g=>g.code===code)) return alert('이미 있는 코드입니다.');
+      D.groups.push({code, dept:'', role:''}); changed(); return;
+    }
+
+    case 'add-unit': {
+      const id = nextId(D.units, 'U');
+      D.units.push({id, group:arg, name:'새 단위', major:false, reason:'', fragments:[]}); sortUnits(); changed(); return;
+    }
+    case 'del-unit': {
+      const u = D.units.find(x=>x.id===arg);
+      D.units = D.units.filter(x=>x.id!==arg); changed();
+      showToast(`단위 ${u.id} '${u.name}'을(를) 삭제했습니다.` + (u.fragments.length ? ` 안의 업무 ${u.fragments.length}개는 '단위 없음'이 됐습니다.` : '')); return;
+    }
+    case 'unit-add': {
+      if (!val) return;
+      removeFromUnits(val);
+      D.units.find(u=>u.id===arg).fragments.push(val); sortUnitFrags(arg); changed(); return;
+    }
+    case 'unit-rm': {
+      const [uid, fid] = arg.split('|');
+      const u = D.units.find(x=>x.id===uid); u.fragments = u.fragments.filter(x=>x!==fid); changed(); return;
+    }
+    case 'unit-move': {
+      const [uid, dir] = arg.split('|');
+      const u = D.units.find(x=>x.id===uid);
+      const same = D.units.filter(x=>x.group===u.group);
+      const j = same.indexOf(u) + (+dir); if (j<0 || j>=same.length) return;
+      const a1 = D.units.indexOf(u), a2 = D.units.indexOf(same[j]);
+      [D.units[a1], D.units[a2]] = [D.units[a2], D.units[a1]]; changed(); return;
+    }
+
+    case 'add-bundle': D.bundles.push({id:nextId(D.bundles,'K'), name:'새 묶음', fragments:[]}); changed(); return;
+    case 'del-bundle': {
+      const b = D.bundles.find(x=>x.id===arg);
+      D.bundles = D.bundles.filter(x=>x.id!==arg); changed();
+      showToast(`묶음 '${b.name}'을(를) 삭제했습니다. 안의 업무는 그대로 남습니다.`); return;
+    }
+    case 'bundle-add': { if (!val) return; const b = D.bundles.find(x=>x.id===arg); b.fragments.push(val); b.fragments.sort(); changed(); return; }
+    case 'bundle-rm': { const [bid, fid] = arg.split('|'); const b = D.bundles.find(x=>x.id===bid); b.fragments = b.fragments.filter(x=>x!==fid); changed(); return; }
+
+    case 'add-crit': D.criteria.push({id:nextId(D.criteria,'c'), name:'새 항목', desc:'', weight:1, scope:'major'}); changed(); return;
+    case 'del-crit': { const c = D.criteria.find(x=>x.id===arg); D.criteria = D.criteria.filter(x=>x.id!==arg); changed(); showToast(`평가 항목 '${c.name}'을(를) 삭제했습니다.`); return; }
+    case 'add-excl': D.excluded.push({dept:'', role:'부장', tasks:'', surveyNote:''}); changed(); return;
+    case 'del-excl': { const e = D.excluded.splice(+arg, 1)[0]; changed(); showToast(`${e.dept} ${e.role} 항목을 삭제했습니다.`); return; }
+    case 'add-item': D[arg].push(''); changed(); return;
+    case 'del-item': { const [k, i] = arg.split('|'); D[k].splice(+i, 1); changed(); showToast(`${+i+1}번 항목을 삭제했습니다.`); return; }
+    case 'del-group': { const g = D.groups.find(x=>x.code===arg); D.groups = D.groups.filter(x=>x.code!==arg); D.units = D.units.filter(u=>u.group!==arg || u.fragments.length); changed(); showToast(`상위 분류 ${g.code}을(를) 삭제했습니다.`); return; }
+  }
+}
+
+function sortFragments(){
+  const order = D.groups.map(g=>g.code);
+  D.fragments.sort((a,b) => (order.indexOf(a.group) - order.indexOf(b.group)) || a.id.localeCompare(b.id));
+}
+function sortUnits(){
+  const order = D.groups.map(g=>g.code);
+  D.units.sort((a,b) => (order.indexOf(a.group) - order.indexOf(b.group)) || 0);
+}
+function sortUnitFrags(uid){ D.units.find(u=>u.id===uid).fragments.sort(); }
+
+/* ---------- 파일 ---------- */
+function serialize(){
+  D.meta.updated = new Date().toISOString().slice(0,10);
+  return '// 업무분장 기준 데이터. 편집기(editor.html)에서 열어 고치고 저장한다.\nwindow.TASK_DATA = ' + JSON.stringify(D, null, 2) + ';\n';
+}
+function loadText(text, name, handle){
+  try {
+    const json = text.trim().replace(/^[\s\S]*?window\.TASK_DATA\s*=\s*/, '').replace(/;\s*$/, '');
+    const data = JSON.parse(json);
+    if (!Array.isArray(data.fragments) || !Array.isArray(data.units)) throw new Error('업무 데이터 형식이 아닙니다.');
+    if (dirty && !confirm('저장하지 않은 편집 내용이 있습니다. 버리고 새 파일을 열까요?')) return;
+    D = normalize(Object.assign(emptyData(), data)); window.TASK_DATA = clone(D);
+    fileHandle = handle; fileName = name; dirty = false; restored = null; history = [];
+    storage.del(DRAFT_KEY); render();
+  } catch (err) { alert('파일을 읽지 못했습니다: ' + err.message); }
+}
+async function openFile(){
+  if (window.showOpenFilePicker){
+    try {
+      const [h] = await window.showOpenFilePicker({types:[{description:'업무 데이터', accept:{'text/javascript':['.js'], 'application/json':['.json']}}]});
+      const f = await h.getFile(); loadText(await f.text(), f.name, h);
+    } catch (err) { if (err.name !== 'AbortError') alert(err.message); }
+  } else document.getElementById('fileInput').click();
+}
+async function save(){
+  const text = serialize();
+  try {
+    if (!fileHandle && window.showSaveFilePicker){
+      fileHandle = await window.showSaveFilePicker({suggestedName:'tasks.js', types:[{description:'업무 데이터', accept:{'text/javascript':['.js']}}]});
+      fileName = fileHandle.name;
+    }
+    let written = false;
+    if (fileHandle){
+      try {
+        const w = await fileHandle.createWritable(); await w.write(text); await w.close();
+        // 실제로 내용이 들어갔는지 다시 읽어 확인한다
+        const back = await (await fileHandle.getFile()).text();
+        written = back === text;
+      } catch (err) { if (err.name === 'AbortError') throw err; console.warn(err); }
+      if (!written){ fileHandle = null; fileName = 'data/tasks.js'; }
+    }
+    if (!written){
+      download('tasks.js', text, 'text/javascript');
+      alert('이 브라우저에서는 파일에 직접 저장하지 못해 tasks.js를 내려받았습니다.\n내려받은 파일로 data 폴더의 tasks.js를 바꿔 넣으세요.');
+    }
+    window.TASK_DATA = clone(D); dirty = false; restored = null; storage.del(DRAFT_KEY); render();
+  } catch (err) { if (err.name !== 'AbortError') alert('저장하지 못했습니다: ' + err.message); }
+}
+function download(name, text, type){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], {type: type + ';charset=utf-8'}));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function exportMd(){
+  const L = [`# ${D.meta.title}`, '', `- 원본: ${D.meta.source}`, `- 내보낸 날짜: ${new Date().toISOString().slice(0,10)}`, '', '## 설계 원칙', ...D.rules.map((r,i)=>`${i+1}. ${r}`), '',
+    '## 측정 제외', '| 부서 | 직책 | 설문 안내문 |', '|---|---|---|', ...D.excluded.map(e=>`| ${e.dept} | ${e.role} | ${e.surveyNote} |`), '',
+    '## 평가 항목', '| 항목 | 설명 | 적용 | 가중치 |', '|---|---|---|---|', ...D.criteria.map(c=>`| ${c.name} | ${c.desc} | ${c.scope==='major'?'주요 업무':'그 외 업무'} | ${c.weight} |`), '',
+    '## 주요 업무 선정 기준', ...D.majorRules.map((r,i)=>`${i+1}. ${r}`), ''];
+  L.push('## 측정 단위', '| 단위 | 주요 | 근거 | 포함 파편 |', '|---|---|---|---|');
+  D.groups.forEach(g => {
+    L.push(`| **${g.code} ${g.dept} · ${g.role}** | | | |`);
+    D.units.filter(u=>u.group===g.code).forEach(u => L.push(`| ${u.id} ${u.name} | ${u.major?'●':''} | ${u.major?u.reason:''} | ${u.fragments.map(id=>`${id} ${frag(id)?.name||''}`).join('<br>')} |`));
+  });
+  L.push('', '## 배정 묶음', '| 묶음 | 포함 파편 |', '|---|---|', ...D.bundles.map(b=>`| ${b.name} | ${b.fragments.join(', ')} |`), '',
+    '## 파편 업무 전체', '| ID | 업무명 | 2026 원문 | 비고 |', '|---|---|---|---|', ...D.fragments.map(f=>`| ${f.id} | ${f.name} | ${f.origin} | ${f.note} |`), '');
+  download('업무목록.md', L.join('\n'), 'text/markdown');
+}
+
+init();
+</script>
+</body>
+</html>
