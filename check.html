@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<title>접속 점검</title>
+<style>
+body{margin:0;background:#eef1f5;color:#0f172a;font:16px/1.6 "Malgun Gothic","맑은 고딕",sans-serif}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px}
+h1{font-size:22px;margin:0 0 6px}
+.box{background:#fff;border-radius:12px;padding:16px 18px;margin:14px 0;border:1px solid #e2e8f0}
+table{width:100%;border-collapse:collapse}
+td{padding:8px 6px;border-bottom:1px solid #e2e8f0;vertical-align:top}
+td.s{width:64px;font-weight:700;white-space:nowrap}
+.ok{color:#15803d}.bad{color:#b91c1c}.wait{color:#64748b}
+.verdict{font-size:17px;font-weight:700;padding:14px 16px;border-radius:10px}
+.verdict.ok{background:#dcfce7}.verdict.bad{background:#fee2e2}
+.small{font-size:13px;color:#475569;word-break:break-all}
+a{color:#1e40af}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>설문 접속 점검</h1>
+  <p class="small">이 컴퓨터에서 설문이 열리지 않을 때 원인을 확인하는 화면입니다. 결과 화면을 캡처해서 담당자에게 보내 주세요.</p>
+  <div id="verdict" class="verdict wait">점검 중입니다…</div>
+  <div class="box"><table id="list"></table></div>
+  <div class="box small" id="ua"></div>
+  <p><a href="survey.html">설문으로 가기</a></p>
+</div>
+<script src="data/tasks.js"></script>
+<script>
+/* 구형 브라우저에서도 돌아가도록 옛 문법(ES5)만 쓴다 */
+var rows = [], pending = 0, bad = [];
+function add(name, ok, detail) {
+  rows.push([name, ok, detail]);
+  if (ok === false) bad.push(name);
+  draw();
+}
+function draw() {
+  var html = '';
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i], cls = r[1] === true ? 'ok' : (r[1] === false ? 'bad' : 'wait'), mark = r[1] === true ? '정상' : (r[1] === false ? '문제' : '확인 중');
+    html += '<tr><td class="s ' + cls + '">' + mark + '</td><td><b>' + r[0] + '</b><br><span class="small">' + (r[2] || '') + '</span></td></tr>';
+  }
+  document.getElementById('list').innerHTML = html;
+  var v = document.getElementById('verdict');
+  if (pending > 0) { v.className = 'verdict wait'; v.innerHTML = '점검 중입니다…'; return; }
+  if (!bad.length) { v.className = 'verdict ok'; v.innerHTML = '모두 정상입니다. <a href="survey.html">설문으로 가기</a>'; }
+  else { v.className = 'verdict bad'; v.innerHTML = '문제가 있습니다: ' + bad.join(', ') + '<br><span class="small">아래 설명을 확인하거나 이 화면을 캡처해 담당자에게 보내 주세요.</span>'; }
+}
+
+document.getElementById('ua').innerHTML = '브라우저 정보: ' + navigator.userAgent.replace(/</g, '&lt;') + '<br>주소: ' + location.href.replace(/</g, '&lt;') + '<br>점검 시각: ' + new Date().toString();
+
+/* 1. 주소 */
+var proto = location.protocol, host = location.hostname;
+if (proto === 'file:' || host === 'localhost' || host === '127.0.0.1') add('설문 주소', false, '내 컴퓨터 안의 주소(' + (proto === 'file:' ? '파일' : host) + ')로 열었습니다. 다른 컴퓨터에서는 https://blis-logic.github.io/duty-survey-2027/ 로 열어야 합니다.');
+else add('설문 주소', true, location.host + location.pathname);
+
+/* 2. 브라우저 */
+var isIE = /MSIE |Trident\//.test(navigator.userAgent);
+var modern = false;
+try { modern = new Function('var a = {b:{c:1}}; var x = a?.b?.c ?? 0; const f = (y) => `${y}`; return f(x) === "1";')(); } catch (e) { modern = false; }
+if (isIE) add('브라우저', false, '인터넷 익스플로러에서는 설문이 동작하지 않습니다. 크롬, 엣지, 웨일 등 최신 브라우저로 열어 주세요.');
+else if (!modern) add('브라우저', false, '브라우저가 오래되어 설문 화면이 열리지 않습니다(흰 화면). 브라우저를 최신 버전으로 업데이트하거나 크롬·엣지·웨일로 열어 주세요.');
+else add('브라우저', true, '최신 문법을 지원합니다.');
+
+/* 3. 임시 저장 */
+var ssOk = false;
+try { sessionStorage.setItem('__t', '1'); ssOk = sessionStorage.getItem('__t') === '1'; sessionStorage.removeItem('__t'); } catch (e) { ssOk = false; }
+add('임시 저장(세션 저장소)', ssOk, ssOk ? '응답 중간 저장이 가능합니다.' : '브라우저 설정(시크릿 창·사이트 데이터 차단)으로 임시 저장이 막혀 있습니다. 설문은 할 수 있지만 새로 고치면 화면 상태가 사라질 수 있습니다.');
+
+/* 4. 설문 데이터 */
+var D = window.TASK_DATA;
+if (D && D.units) add('설문 데이터 파일', true, '업무 단위 ' + D.units.length + '개');
+else add('설문 데이터 파일', false, 'data/tasks.js를 불러오지 못했습니다. 학교망에서 github.io가 일부 차단되었을 수 있습니다.');
+
+/* 5. 응답 서버 */
+var endpoint = D && D.survey && D.survey.endpoint;
+if (!endpoint) add('응답 서버', false, '설문 데이터에 응답 서버 주소가 없습니다.');
+else {
+  pending++;
+  rows.push(['응답 서버(script.google.com)', null, '연결 확인 중…']); draw();
+  var idx = rows.length - 1, done = false;
+  var finish = function (ok, detail) {
+    if (done) return; done = true; pending--;
+    rows[idx] = ['응답 서버(script.google.com)', ok, detail];
+    if (!ok) bad.push('응답 서버(script.google.com)');
+    draw();
+  };
+  var timer = setTimeout(function () { finish(false, '15초 동안 응답이 없습니다. 학교망에서 script.google.com 또는 script.googleusercontent.com 접속이 막혔을 수 있습니다. 전산 담당자에게 두 주소의 허용을 요청해 주세요.'); }, 15000);
+  try {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', endpoint, true);
+    xhr.onload = function () {
+      clearTimeout(timer);
+      var ok = false; try { ok = JSON.parse(xhr.responseText).ok === true; } catch (e) { ok = false; }
+      finish(ok, ok ? '응답 서버와 연결됩니다.' : '응답 서버가 예상과 다른 답을 보냈습니다(상태 ' + xhr.status + '). 학교망 보안 장비가 응답을 바꾸었을 수 있습니다.');
+    };
+    xhr.onerror = function () { clearTimeout(timer); finish(false, '응답 서버에 연결하지 못했습니다. 학교망에서 script.google.com 또는 script.googleusercontent.com이 차단되었을 수 있습니다. 휴대폰 데이터(와이파이 끄기)로 열어 비교해 보세요.'); };
+    xhr.send();
+  } catch (e) { clearTimeout(timer); finish(false, '요청을 보내지 못했습니다: ' + e.message); }
+}
+draw();
+</script>
+</body>
+</html>

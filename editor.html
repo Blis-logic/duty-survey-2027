@@ -147,7 +147,7 @@ function init(){
   render();
 }
 function defaultSurvey(){
-  return {endpoint:'', intro:'', nameNotice:'', pinNote:'', submitIntro:'', majorIntro:'', otherIntro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'],
+  return {endpoint:'', intro:'', nameNotice:'', pinNote:'', pinLostNote:'', submitIntro:'', majorIntro:'', otherIntro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'],
     commentEnabled:true, commentLabel:'이 업무에 대한 의견 (선택)', commentPlaceholder:'', commentMaxLength:500, closingMessage:''};
 }
 function normalize(d){ d.survey = Object.assign(defaultSurvey(), d.survey || {}); delete d.survey.unknownLabel; return d; }
@@ -436,6 +436,7 @@ function viewSurvey(){
       ${row('첫 화면 안내', `<textarea data-b="survey||intro">${esc(s.intro)}</textarea>`)}
       ${row('이름 안내(빨간 글씨)', `<textarea data-b="survey||nameNotice">${esc(s.nameNotice)}</textarea>`)}
       ${row('비밀번호 안내', `<textarea data-b="survey||pinNote">${esc(s.pinNote)}</textarea>`)}
+      ${row('비밀번호 분실 안내', `<textarea data-b="survey||pinLostNote" placeholder="예: 비밀번호를 잊었다면 교무기획부 ○○○ 선생님(내선 000)께 초기화를 요청하세요.">${esc(s.pinLostNote)}</textarea><div class="muted">담당자 이름이나 연락 방법을 적어 두면 교사가 바로 요청할 수 있습니다.</div>`)}
       ${row('주요 업무 단계', `<textarea data-b="survey||majorIntro">${esc(s.majorIntro)}</textarea>`)}
       ${row('기타 업무 단계', `<textarea data-b="survey||otherIntro">${esc(s.otherIntro)}</textarea>`)}
       ${row('제출하기 단계', `<textarea data-b="survey||submitIntro">${esc(s.submitIntro)}</textarea>`)}

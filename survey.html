@@ -75,6 +75,8 @@ main{padding-top:18px;padding-bottom:110px}
 .who .sp{flex:1}
 .linkbtn{border:0;background:none;color:var(--major);font-weight:700;cursor:pointer;text-decoration:underline;padding:0}
 .formerr{color:var(--err);font-weight:700;font-size:14.5px}
+.nojs{max-width:640px;margin:40px auto;padding:20px;background:#fee2e2;color:#b91c1c;font-weight:700;border-radius:12px}
+.lost{margin-top:6px;font-size:13.5px;color:#1e3a8a;background:var(--major-tint);border-radius:8px;padding:6px 10px;font-weight:600}
 
 .howto{margin:14px 0 0;padding:0;list-style:none;display:grid;gap:8px}
 .howto li{display:flex;gap:10px;align-items:flex-start}
@@ -241,7 +243,7 @@ main{padding-top:18px;padding-bottom:110px}
 'use strict';
 const D = window.TASK_DATA;
 const S = Object.assign({
-  endpoint:'', intro:'', nameNotice:'', pinNote:'', submitIntro:'', majorIntro:'', otherIntro:'',
+  endpoint:'', intro:'', nameNotice:'', pinNote:'', pinLostNote:'', submitIntro:'', majorIntro:'', otherIntro:'',
   scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'],
   commentEnabled:true, commentLabel:'이 업무에 대한 의견 (선택)', commentPlaceholder:'', commentMaxLength:500, closingMessage:''
 }, D.survey || {});
@@ -396,7 +398,8 @@ function infoView(){
         <div class="field"><label for="fName">이름</label><input id="fName" autocomplete="off" maxlength="20" placeholder="예: 홍길동">
           <div class="help">같은 이름의 선생님이 있다면 이름 뒤에 교과를 붙여 주세요. 예: 김민수수학</div></div>
         <div class="field pin"><label for="fPin">비밀번호 (숫자 4자리)</label><input id="fPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••">
-          <div class="help">${esc(S.pinNote)}</div></div>
+          <div class="help">${esc(S.pinNote)}</div>
+          ${S.pinLostNote ? `<div class="lost">🔑 ${esc(S.pinLostNote)}</div>` : ''}</div>
         <div class="formerr" id="formErr"></div>
       </div>`;
   return `<section class="hero">
@@ -574,7 +577,9 @@ async function login(){
     if (note){ const m = document.getElementById('msg'); m.textContent = note + ' ' + m.textContent; }
   } catch (e) {
     btn.disabled = false; btn.textContent = '확인하고 시작';
-    err.textContent = e.message || '확인하지 못했습니다. 인터넷 연결을 확인해 주세요.';
+    const m = e.message || '확인하지 못했습니다. 인터넷 연결을 확인해 주세요.';
+    // 비밀번호가 틀렸거나 잠긴 경우 분실 안내를 함께 보여 준다
+    err.innerHTML = esc(m) + (/비밀번호/.test(m) && S.pinLostNote ? `<div class="lost" style="margin-top:6px">🔑 ${esc(S.pinLostNote)}</div>` : '');
   }
 }
 
@@ -681,6 +686,18 @@ async function submit(){
 }
 
 render();
+window.__surveyReady = true;
+</script>
+<noscript><div class="nojs">자바스크립트가 꺼져 있어 설문을 열 수 없습니다. 브라우저 설정에서 자바스크립트를 켜 주세요.</div></noscript>
+<script>
+/* 구형 브라우저(인터넷 익스플로러 등)에서는 위 설문 코드가 실행되지 않아 흰 화면이 된다. 그때 안내를 보여 준다(옛 문법만 사용). */
+if (!window.__surveyReady) {
+  document.body.innerHTML = "<div style=\"max-width:640px;margin:40px auto;padding:24px;background:#fff;border:2px solid #b91c1c;border-radius:12px;font:16px/1.7 Malgun Gothic,sans-serif;color:#0f172a\">"
+    + "<h2 style=\"color:#b91c1c;margin-top:0\">이 브라우저에서는 설문이 열리지 않습니다</h2>"
+    + "<p>인터넷 익스플로러나 오래된 브라우저는 지원하지 않습니다. <b>크롬, 엣지, 웨일</b> 최신 버전으로 아래 주소를 열어 주세요.</p>"
+    + "<p style=\"background:#eef1f5;padding:10px;border-radius:8px;word-break:break-all\">https://blis-logic.github.io/duty-survey-2027/</p>"
+    + "<p><a href=\"check.html\">접속 점검 페이지 열기</a></p></div>";
+}
 </script>
 </body>
 </html>

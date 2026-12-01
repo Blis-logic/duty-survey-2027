@@ -216,7 +216,36 @@ function viewLoad(){
     <div class="row"><button type="button" class="btn" data-act="open-res">결과 파일 열기(.json)</button>
       ${R ? '<button type="button" class="btn" data-act="save-res">지금 결과를 파일로 저장</button>' : ''}
       <button type="button" class="btn" data-act="demo">예시 데이터로 연습</button></div>
-    <p class="muted">예시 데이터는 무작위로 만든 가상 결과입니다. 실제 결과를 불러오면 대체됩니다.</p></div>`;
+    <p class="muted">예시 데이터는 무작위로 만든 가상 결과입니다. 실제 결과를 불러오면 대체됩니다.</p></div>
+    ${resetCard()}`;
+}
+
+/* 비밀번호 초기화: 이름은 서버에서 암호화 값으로만 찾고 어디에도 저장하지 않는다 */
+function resetCard(){
+  return `<div class="card"><h2>비밀번호 초기화</h2>
+    <p class="muted">비밀번호를 잊었거나 5번 틀려 잠긴 선생님의 비밀번호를 초기화합니다. 저장·제출한 응답은 그대로 남고, 선생님이 같은 이름과 새 비밀번호로 들어오면 이어서 할 수 있습니다.</p>
+    <div class="notice warn small">본인 요청을 확인한 뒤에만 초기화하고, 바로 다시 들어오라고 안내하세요. 초기화와 재접속 사이에 다른 사람이 그 이름으로 먼저 들어오면 그 사람이 비밀번호를 정하게 됩니다.</div>
+    <div class="row"><input type="text" id="rpName" placeholder="설문에 입력한 이름 그대로" autocomplete="off" maxlength="20" style="min-width:220px">
+      <button type="button" class="btn primary" data-act="reset-pin">초기화</button><span id="rpMsg" class="small"></span></div>
+    <p class="muted">관리자 키가 필요합니다(① 결과 불러오기에서 넣은 키를 씁니다). 이름은 서버에 저장되지 않습니다.</p></div>`;
+}
+async function resetPin(){
+  const name = (document.getElementById('rpName').value || '').trim(), msg = document.getElementById('rpMsg');
+  const key = (document.getElementById('akey') && document.getElementById('akey').value.trim()) || sessionStorage.getItem('duty-admin-key') || '';
+  msg.style.color = 'var(--err)';
+  if (!key) { msg.textContent = '먼저 ① 결과 불러오기에 관리자 키를 넣어 주세요.'; return; }
+  if (name.replace(/\s+/g, '').length < 2) { msg.textContent = '이름을 2자 이상 입력해 주세요.'; return; }
+  if (!ENDPOINT) { msg.textContent = '설문 전송 주소가 없습니다.'; return; }
+  if (!confirm(`'${name}' 선생님의 비밀번호를 초기화할까요?\n본인 요청을 확인했는지 다시 한번 확인해 주세요.`)) return;
+  msg.style.color = 'var(--muted)'; msg.textContent = '처리 중…';
+  try {
+    const res = await fetch(ENDPOINT, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action:'resetPin', key, name})});
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error || '초기화하지 못했습니다.');
+    try { sessionStorage.setItem('duty-admin-key', key); } catch {}
+    msg.style.color = 'var(--ok)'; msg.textContent = out.message;
+    document.getElementById('rpName').value = '';
+  } catch (e) { msg.style.color = 'var(--err)'; msg.textContent = e.message || '초기화하지 못했습니다. 인터넷 연결을 확인해 주세요.'; }
 }
 
 function viewPeople(){
@@ -232,7 +261,8 @@ function viewPeople(){
       ${total && sub > total ? '<div class="notice err" style="margin-top:10px">제출 수가 교직원 수보다 많습니다. 다른 이름으로 중복 제출했는지 확인이 필요합니다.</div>' : ''}
       ${total && sub < total ? `<p class="muted">아직 ${total - sub}명이 제출하지 않았습니다. 작성 중인 ${s.drafting}명에게 제출을 안내해 주세요.</p>` : ''}</div>
     <div class="card"><h2>날짜별 제출</h2>${dates.length ? `<div class="datebars" style="margin-bottom:24px">${dates.map(d => `<div style="height:${R.people.byDate[d] / max * 100}%"><b>${R.people.byDate[d]}</b><span>${d.slice(5)}</span></div>`).join('')}</div>` : '<p class="muted">제출 기록이 없습니다.</p>'}
-      <p class="muted">설문은 익명이라 누가 제출했는지는 알 수 없습니다. 이 화면에는 인원 수만 나옵니다.</p></div>`;
+      <p class="muted">설문은 익명이라 누가 제출했는지는 알 수 없습니다. 이 화면에는 인원 수만 나옵니다.</p></div>
+    ${resetCard()}`;
 }
 
 function viewAnalysis(){
@@ -498,6 +528,7 @@ document.addEventListener('click', e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
   switch (a.dataset.act){
     case 'fetch': return fetchResults();
+    case 'reset-pin': return resetPin();
     case 'demo': R = demoResults(); store.set(RES_KEY, R); tab = 'analysis'; selUnit = null; return render();
     case 'open-res': return document.getElementById('resFile').click();
     case 'save-res': return download(`곤란도_결과_${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(R, null, 1), 'application/json');
@@ -537,7 +568,10 @@ document.addEventListener('change', e => {
   } else return;
   savePlan(); render();
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'akey') fetchResults(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.id === 'akey') fetchResults();
+  if (e.key === 'Enter' && e.target.id === 'rpName') resetPin();
+});
 
 render();
 </script>

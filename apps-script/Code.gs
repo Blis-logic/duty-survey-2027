@@ -74,6 +74,7 @@ function doGet() {
  *   login  : {name, pin}            → 처음이면 등록, 있으면 저장된 응답을 돌려줌
  *   save   : {name, pin, draft}     → 중간 저장
  *   admin  : {key}                  → 분석·편성 도구용 결과(이름 정보 없음). 관리자 키 필요
+ *   resetPin : {key, name}          → 비밀번호 초기화(이름은 암호화 값으로만 찾고 저장하지 않음). 관리자 키 필요
  *   submit : {name, pin, answers, criteria, version, draft} → 최종 제출(이전 제출이 있으면 대체)
  *            answers[i] = {unit, name, major, scores:{항목ID: 1~5}, detail:{항목ID: [선택한 시기 이름]}, comment}
  */
@@ -84,9 +85,10 @@ function doPost(e) {
     var p = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var action = String(p.action || '');
-    if (action === 'admin') {
+    if (action === 'admin' || action === 'resetPin') {
       if (!p.key || String(p.key) !== adminKey_()) throw new Error('관리자 키가 맞지 않습니다.');
-      return json_(adminData_(ss));
+      if (action === 'admin') return json_(adminData_(ss));
+      return json_(resetPinByName_(ss, p.name));
     }
     if (['login', 'save', 'submit'].indexOf(action) < 0) throw new Error('알 수 없는 요청입니다. 설문 페이지를 새로 고쳐 주세요.');
 
@@ -264,13 +266,20 @@ function resetPin() {
   var ui = SpreadsheetApp.getUi();
   var res = ui.prompt('비밀번호 초기화', '비밀번호를 잊은 선생님의 이름을 설문에 입력한 그대로 적어 주세요.\n(이름은 저장하지 않고 암호화 값으로만 찾습니다)', ui.ButtonSet.OK_CANCEL);
   if (res.getSelectedButton() !== ui.Button.OK) return;
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var key = nameKey_(normName_(res.getResponseText()));
-  var who = findPerson_(ss, key);
-  if (!who) { ui.alert('해당 이름으로 시작한 응답이 없습니다.'); return; }
+  var out = resetPinByName_(SpreadsheetApp.getActiveSpreadsheet(), res.getResponseText());
+  ui.alert(out.ok ? out.message : out.error);
+}
+
+/** 이름으로 참여자를 찾아 비밀번호와 잠금을 초기화한다. 저장된 응답은 그대로 둔다. */
+function resetPinByName_(ss, name) {
+  var n = normName_(name);
+  if (n.length < 2 || n.length > 20) return { ok: false, error: '이름을 2~20자로 입력해 주세요.' };
+  var who = findPerson_(ss, nameKey_(n));
+  if (!who) return { ok: false, error: '이 이름으로 시작한 응답이 없습니다. 설문에 입력한 이름 그대로(교과를 붙였다면 붙여서) 적었는지 확인해 주세요.' };
+  var status = who.rec[P.subId] ? '제출 완료' : (who.rec[P.data] ? '작성 중' : '시작');
   who.rec[P.pin] = ''; who.rec[P.fails] = 0; who.rec[P.lockUntil] = '';
   writePerson_(who);
-  ui.alert('초기화했습니다. 그 선생님이 다음에 이름을 입력할 때 새 비밀번호를 정하면, 저장된 응답을 그대로 이어서 할 수 있습니다.');
+  return { ok: true, status: status, message: '초기화했습니다(상태: ' + status + '). 그 선생님이 같은 이름과 새 비밀번호로 들어오면 저장된 응답을 그대로 이어서 할 수 있습니다.' };
 }
 
 /* ---------- 이름·비밀번호 ---------- */
@@ -293,7 +302,8 @@ function login_(ss, name, pin) {
   if (r[P.lockUntil] && new Date(r[P.lockUntil]) > now) {
     throw new Error('비밀번호를 여러 번 틀려 잠시 잠겼습니다. ' + LIMITS.lockMinutes + '분 뒤에 다시 시도해 주세요.');
   }
-  if (!r[P.pin]) { r[P.pin] = pinCheck; }            // 담당자가 초기화한 경우: 새 비밀번호로 정함
+  var changed = false;
+  if (!r[P.pin]) { r[P.pin] = pinCheck; changed = true; }   // 담당자가 초기화한 경우: 새 비밀번호로 정함
   else if (r[P.pin] !== pinCheck) {
     r[P.fails] = (Number(r[P.fails]) || 0) + 1;
     var left = LIMITS.fails - r[P.fails];
@@ -303,7 +313,10 @@ function login_(ss, name, pin) {
       ? '이 이름으로 이미 시작한 응답이 있는데 비밀번호가 맞지 않습니다. (남은 기회 ' + left + '번) 같은 이름의 선생님이 있다면 이름 뒤에 교과를 붙여 입력해 주세요. 예: 김민수수학'
       : '비밀번호를 여러 번 틀려 ' + LIMITS.lockMinutes + '분 동안 잠겼습니다.');
   }
+  if (Number(r[P.fails]) || r[P.lockUntil]) changed = true;
   r[P.fails] = 0; r[P.lockUntil] = '';
+  // 새 비밀번호·실패 횟수 초기화는 바로 저장한다(저장하지 않으면 다음 접속 때 아무 비밀번호나 통과됨)
+  if (changed) writePerson_(who);
   return who;
 }
 
