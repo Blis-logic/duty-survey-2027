@@ -318,7 +318,7 @@ function defaultStaff(){
 const P = Object.assign({
   staff: defaultStaff(), assign: {}, manual: {}, deptOf: {}, split: {}, bonus: {},
   bonusPts: Object.fromEntries(BONUS.map(b => [b.k, b.pts])), bonusCap: 0.5, hoursCoef: 0, evalShare: 50, keepManual: true,
-  headDutyMul: [2, 2, 1], custom: {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false}
+  evalMode: 'shared', evalCommon: null, headDutyMul: [2, 2, 1], custom: {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false}
 }, store.get(PLAN_KEY) || {});
 if (!P.headDutyMul) P.headDutyMul = [2, 2, 1];
 if (!P.custom) P.custom = {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false};
@@ -1111,19 +1111,48 @@ function medianMajor(){
   const a = units.filter(u => u.major).map(u => unitPoints(u.id)).filter(v => v != null).sort((x, y) => x - y);
   return a.length ? quantile(a, .5) : 3;
 }
-/** 배정 대상 목록: 부장 고유 업무, 업무 단위, 쪼갠 세부 업무, 평가의 두 영역 */
+/*
+ * 부장 업무(2026 업무분장표, 2026.2.6.): 곤란도는 측정하지 않았으므로 부장 업무 총점(주요 업무 중앙값 × 배수)을 항목 수로 똑같이 나눈다.
+ * 처음에는 그 부서 부장에게 두지만, 항목마다 다른 사람·다른 부서로 옮길 수 있다. 온라인공동교육과정부장은 역할 미정이라 한 항목으로 둔다.
+ */
+const HEAD_DUTIES = {
+  '교무기획부': ['교무기획부 기획', '교육계획서 수립', '학칙 및 제규정 관리', '인사자문위원회 및 교무위원회 운영', '학교행사 및 회의 실시',
+    '교원 성과 관리(다면평가·교원성과급)', '교원 정원관리', '교직원 훈·포상', '학교자체평가', '교권보호', '타 부서 소관 외 업무'],
+  '교육과정부': ['교육과정부 기획', '교육과정 편성', '교육과정 담당자 협의회 주관', '강좌 개설 및 시간표 작성', '교육과정위원회 운영',
+    'NEIS 수업 과목·수강 학생 편성', '신설 과목 개발 및 적용', '교육과정부 소관 업무 총괄']
+};
+/**
+ * 평가 업무를 두 영역으로 나눌 때 각 영역 몫.
+ *   simple: 영역 비율 그대로(합 = 원래 점수)
+ *   shared: 공통 부분 반영(권장) — 업무량은 영역 비율만큼 나뉘지만, 난이도(규정·NEIS 전문성)와 시기(같은 평가 시기)는
+ *           영역을 나눠도 줄지 않고, 책임·민원은 절반만 나뉜다고 본다. 몫 = c + (1 − c) × 영역 비율, c = 공통 부분 비율
+ */
+function evalCommon(){
+  if (P.evalCommon != null && P.evalCommon !== '') return Math.max(0, Math.min(1, +P.evalCommon / 100));
+  const r = resultOf(EVAL_UNIT), k = r && r.contrib;
+  if (!k) return 0.5;
+  const tot = Object.values(k).reduce((a, b) => a + b, 0);
+  return tot > 0 ? Math.max(0, Math.min(1, ((k.c2 || 0) + (k.c4 || 0) + 0.5 * (k.c3 || 0)) / tot)) : 0.5;
+}
+const evalPart = s => P.evalMode === 'simple' ? s : evalCommon() + (1 - evalCommon()) * s;
+/** 배정 대상 목록: 부장 업무 항목, 업무 단위, 쪼갠 세부 업무, 평가의 두 영역 */
 function planItems(){
   const out = [], med = medianMajor();
   DEPTS.forEach((d, i) => {
-    const ex = (D.excluded || []).find(e => e.dept === d), mul = +((P.headDutyMul || [])[i] ?? 0);
-    out.push({key:'H:' + i, uid:null, name: d.replace(/부$/, '') + '부장 고유 업무', frags:[], text: ex ? ex.tasks : '', pts: med * mul, dept:d, fixed:true, toHead:true, head:true, mw:0, tier:null});
+    const mul = +((P.headDutyMul || [])[i] ?? 0), list = HEAD_DUTIES[d];
+    if (list) list.forEach((n, j) => out.push({key:`HD:${i}:${j}`, uid:null, name:n, frags:[], text:`${d}장 업무(2026 업무분장표)`, pts: med * mul / list.length,
+      dept: P.deptOf[`HD:${i}:${j}`] || d, home:d, fixed:false, headDuty:true, mw:0, tier:null}));
+    else {
+      const ex = (D.excluded || []).find(e => e.dept === d);
+      out.push({key:'H:' + i, uid:null, name: d.replace(/부$/, '') + '부장 고유 업무', frags:[], text: ex ? ex.tasks : '', pts: med * mul, dept:d, fixed:true, toHead:true, head:true, mw:0, tier:null});
+    }
   });
   units.forEach(u => {
     const pts = unitPoints(u.id), tier = tierOf(resultOf(u.id)?.score), mw = u.major ? 1 : 0;
     if (u.id === EVAL_UNIT){
       const s = Math.max(0, Math.min(100, +P.evalShare || 0)) / 100;
-      out.push({key:'E:cur', uid:u.id, name:'평가 (교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * s, dept:'교육과정부', fixed:true, tier, mw: mw / 2});
-      out.push({key:'E:onl', uid:u.id, name:'평가 (온라인공동교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * (1 - s), dept:'온라인공동교육과정부', fixed:true, tier, mw: mw / 2});
+      out.push({key:'E:cur', uid:u.id, name:'평가 (교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * evalPart(s), dept:'교육과정부', fixed:true, tier, mw: mw / 2});
+      out.push({key:'E:onl', uid:u.id, name:'평가 (온라인공동교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * evalPart(1 - s), dept:'온라인공동교육과정부', fixed:true, tier, mw: mw / 2});
       return;
     }
     const dept = unitDept(u), fixed = !!FIXED[u.id], toHead = !!FIXED_HEAD[u.id], home = FIXED[u.id] || DEFAULT_DEPT[u.group] || DEPTS[0];
@@ -1207,6 +1236,8 @@ function optimizeOnce(preset, seed, restart){
   items.forEach(it => {
     if (it.toHead){ const h = headOf(it.dept); if (h) { A[it.key] = h.id; lock.add(it.key); } return; }
     const t = staff.find(x => x.id === P.assign[it.key]);
+    // 부장 업무 항목: 지금 맡은 사람(처음에는 부장)에게 그대로 둔다. 미배정으로 뺀 항목만 자동 배정 대상
+    if (it.headDuty && (t || !P.manual[it.key])) { const who = t || headOf(it.home); if (who) { A[it.key] = who.id; lock.add(it.key); } return; }
     if (t && P.keepManual && P.manual[it.key]) { A[it.key] = t.id; lock.add(it.key); }
   });
   const elig = {};
@@ -1262,14 +1293,15 @@ function suggestSeats(items){
 }
 
 function itemChip(it){
-  const lockIco = it.toHead ? '<span class="ico" title="부장 고정">👑</span>' : it.fixed ? '<span class="ico" title="부서 고정">📌</span>' : '';
-  return `<div class="it" draggable="${it.head ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head ? 'var(--accent)' : it.tier ? TIER[it.tier].col : 'var(--line)'}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''} · 누르면 메뉴">
+  const lockIco = it.toHead ? '<span class="ico" title="부장 고정">👑</span>' : it.fixed ? '<span class="ico" title="부서 고정">📌</span>' : it.headDuty ? '<span class="tag major" title="2026 부장 업무(옮길 수 있음)" style="padding:0 5px">부장</span>' : '';
+  return `<div class="it" draggable="${it.head ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head || it.headDuty ? 'var(--accent)' : it.tier ? TIER[it.tier].col : 'var(--line)'}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''} · 누르면 메뉴">
     ${lockIco}<span class="nm">${esc(it.name)}${it.parent ? `<br><span class="small muted">${esc(it.parent)}</span>` : ''}</span>
     ${it.mw >= 0.5 ? '<span class="tag major" title="주요 업무" style="padding:0 5px">주</span>' : ''}${it.tier === 'hi' ? '<span class="ico" title="고강도">🔥</span>' : ''}<span class="pt">${fmt(it.pts, 1)}</span></div>`;
 }
 function viewPlan(){
   const items = planItems();
   items.filter(it => it.toHead).forEach(it => { const h = headOf(it.dept); if (h) P.assign[it.key] = h.id; });
+  items.filter(it => it.headDuty && !(it.key in P.assign) && !P.manual[it.key]).forEach(it => { const h = headOf(it.home); if (h) P.assign[it.key] = h.id; });
   const L = computeLoads(), st = loadStats(L);
   const assigned = items.filter(it => L[P.assign[it.key]]).length;
   const heads = P.staff.filter(t => t.head).length, total = P.staff.length;
@@ -1352,9 +1384,11 @@ function settingsCard(){
   const med = medianMajor();
   return `<details class="card set no-print"><summary>점수·부장 업무·가산점·보정 기준</summary>
     <div class="row small" style="margin-top:10px"><b>부장 고유 업무 점수</b>${DEPTS.map((d, i) => `<label>${d.replace(/부$/, '')}부장 <input type="number" min="0" max="6" step="0.5" data-hd="${i}" value="${esc((P.headDutyMul || [])[i] ?? 0)}">배</label>`).join('')}
-      <span class="muted">= 주요 업무 곤란도 중앙값(${fmt(med)}) × 배수. 협의해서 정하세요.</span></div>
-    <div class="row small" style="margin-top:8px"><label>평가 업무 중 교육과정 영역 비율 <input type="number" min="0" max="100" step="5" data-p="evalShare" value="${esc(P.evalShare)}">%</label>
-      <span class="muted">(나머지는 온라인공동교육과정 영역)</span></div>
+      <span class="muted">= 주요 업무 곤란도 중앙값(${fmt(med)}) × 배수. 교무·교육과정 부장 업무는 이 총점을 2026 업무분장표 항목 수(11개·8개)로 똑같이 나눈 항목으로 들어가, 항목마다 다른 사람에게 옮길 수 있습니다. 협의해서 정하세요.</span></div>
+    <div class="row small" style="margin-top:8px"><b>평가 업무 나누기</b><label>교육과정 영역 비율 <input type="number" min="0" max="100" step="5" data-p="evalShare" value="${esc(P.evalShare)}">%</label>
+      <label>방식 <select data-ps="evalMode"><option value="shared" ${P.evalMode !== 'simple' ? 'selected' : ''}>공통 부분 반영(권장)</option><option value="simple" ${P.evalMode === 'simple' ? 'selected' : ''}>영역 비율로만 나눔</option></select></label>
+      ${P.evalMode !== 'simple' ? `<label>공통 부분 비율 <input type="number" min="0" max="100" step="5" data-p="evalCommon" value="${esc(P.evalCommon ?? '')}" placeholder="${Math.round(evalCommon() * 100)}" style="width:64px">% <span class="muted">(비우면 응답 자료로 자동 ${Math.round(evalCommon() * 100)}%)</span></label>` : ''}</div>
+    <p class="muted small" style="margin:4px 0 0">나머지 비율은 온라인공동교육과정 영역입니다. '공통 부분 반영'은 영역을 나눠도 줄지 않는 부분(규정·NEIS 전문성, 같은 평가 시기, 책임의 절반)을 두 영역이 모두 갖는다고 봅니다. 영역 몫 = 공통 비율 + (1 − 공통 비율) × 영역 비율이고, 두 영역의 합은 원래 점수보다 커집니다(일이 둘로 나뉘며 생기는 중복). 지금: 교육과정 영역 ${fmt(evalPart((+P.evalShare || 0) / 100) * 100, 0)}%, 온라인 영역 ${fmt(evalPart(1 - (+P.evalShare || 0) / 100) * 100, 0)}% (원래 점수 대비).</p>
     <div class="row small" style="margin-top:8px"><label>수업 시수 보정 계수 <input type="number" step="0.05" min="0" data-p="hoursCoef" value="${esc(P.hoursCoef)}"></label>
       <span class="muted">시수 보정 = 계수 × (평균 시수 − 본인 시수). 0이면 쓰지 않습니다.</span></div>
     <div class="row small" style="margin-top:8px">${BONUS.map(x => `<label>${x.name} +<input type="number" step="0.05" min="0" data-bp="${x.k}" value="${esc(P.bonusPts[x.k])}"></label>`).join('')}
@@ -1377,7 +1411,7 @@ function itemMenu(){
     ${!it.fixed ? `<hr><div class="mh">다른 부서로 옮기기</div>${DEPTS.filter(d => d !== it.dept).map(d => `<button type="button" data-movedept="${d}">→ ${d}</button>`).join('')}` : `<hr><div class="mh">${it.toHead ? '👑 부장 고정 업무' : '📌 부서 고정 업무'}</div>`}
     ${canSplit ? `<hr><button type="button" data-splitu="${it.uid}">세부 업무 ${u.fragments.length}개로 쪼개기</button>` : ''}
     ${canJoin ? `<hr><button type="button" data-joinu="${it.uid}">다시 하나로 합치기</button>` : ''}
-    <hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button>`}</div>`;
+    ${it.uid ? `<hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button>` : '<hr><div class="mh">2026 부장 업무 · 곤란도 미측정(부장 업무 총점을 항목 수로 나눈 값)</div>'}`}</div>`;
 }
 
 /* ---------- 분장표 출력 ---------- */
@@ -1477,7 +1511,7 @@ function moveItem(key, target){
 }
 function changeDept(it, d){
   if (it.fixed) { alert(`'${it.name}'은(는) ${it.dept}에 고정된 업무라 다른 부서로 옮길 수 없습니다.`); return false; }
-  if (it.key.startsWith('F:')) P.deptOf[it.key] = d; else P.deptOf['U:' + it.uid] = d;
+  if (it.key.startsWith('U:')) P.deptOf['U:' + it.uid] = d; else P.deptOf[it.key] = d;
   setAssign(it.key, '');
   return true;
 }
@@ -1564,7 +1598,8 @@ document.addEventListener('change', e => {
   if (d.ui){ kind = el.value; return render(); }
   if (d.sname){ P.staff.find(t => t.id === d.sname).name = el.value.trim().slice(0, 20); savePlan(); return render(); }
   if (d.shours){ P.staff.find(t => t.id === d.shours).hours = Math.max(0, +el.value || 0); }
-  else if (d.p){ P[d.p] = el.value === '' ? 0 : +el.value; }
+  else if (d.p){ P[d.p] = el.value === '' ? (d.p === 'evalCommon' ? null : 0) : +el.value; }
+  else if (d.ps){ P[d.ps] = el.value; }
   else if (d.pb){ P[d.pb] = el.checked; }
   else if (d.bp){ P.bonusPts[d.bp] = +el.value || 0; }
   else if (d.bonus){ const [uid, k] = d.bonus.split('|'); (P.bonus[uid] = P.bonus[uid] || {})[k] = el.checked; }
