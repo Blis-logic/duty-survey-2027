@@ -147,7 +147,7 @@ function init(){
   render();
 }
 function defaultSurvey(){
-  return {endpoint:'', intro:'', majorIntro:'', otherIntro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'],
+  return {endpoint:'', intro:'', nameNotice:'', pinNote:'', submitIntro:'', majorIntro:'', otherIntro:'', scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'],
     commentEnabled:true, commentLabel:'이 업무에 대한 의견 (선택)', commentPlaceholder:'', commentMaxLength:500, closingMessage:''};
 }
 function normalize(d){ d.survey = Object.assign(defaultSurvey(), d.survey || {}); delete d.survey.unknownLabel; return d; }
@@ -392,8 +392,13 @@ function viewCriteria(){
     <td><input type="text" value="${esc(c.desc)}" data-b="criteria|${esc(c.id)}|desc"></td>
     <td><select data-b="criteria|${esc(c.id)}|scope"><option value="major" ${c.scope==='major'?'selected':''}>주요 업무</option><option value="other" ${c.scope==='other'?'selected':''}>그 외 업무</option></select></td>
     <td><input type="number" min="0" step="0.1" value="${esc(c.weight)}" data-b="criteria|${esc(c.id)}|weight"></td>
-    <td><button class="btn sm danger" data-act="del-crit" data-arg="${esc(c.id)}">삭제</button></td></tr>`).join('');
-  return `<section class="card"><div class="card-h"><b>평가 항목</b><span class="muted">각 항목은 1~5점 척도로 묻습니다. 가중치는 결과 계산 때 씁니다.</span><span class="spacer"></span>
+    <td><button class="btn sm danger" data-act="del-crit" data-arg="${esc(c.id)}">삭제</button></td></tr>
+    ${c.type === 'periods' ? `<tr><td></td><td colspan="5"><div class="muted" style="margin-bottom:4px">시기 선택형: '학기 중' 시기를 고른 개수가 점수(최대 5점)가 됩니다. '방학'은 점수에 넣지 않고 방학 중 근무로 따로 기록합니다(가산점 검토용).</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px">${c.periods.map(p => `<div style="display:flex;gap:4px;align-items:center">
+        <input type="text" value="${esc(p.name)}" data-b="period|${esc(c.id)}/${esc(p.id)}|name">
+        <select style="width:auto" data-b="period|${esc(c.id)}/${esc(p.id)}|kind"><option value="semester" ${p.kind!=='vacation'?'selected':''}>학기 중</option><option value="vacation" ${p.kind==='vacation'?'selected':''}>방학</option></select></div>`).join('')}</div>
+      <div class="row"><label>'없음' 선택지</label><input type="text" value="${esc(c.noneLabel || '')}" data-b="criteria|${esc(c.id)}|noneLabel"></div></td></tr>` : ''}`).join('');
+  return `<section class="card"><div class="card-h"><b>평가 항목</b><span class="muted">각 항목은 1~5점으로 묻습니다. 가중치는 곤란도 점수를 낼 때 항목의 비중입니다(주요 업무 권장: 업무량 .35 · 책임 .30 · 난이도 .20 · 시기 .15).</span><span class="spacer"></span>
     <button class="btn sm" data-act="add-crit">+ 항목 추가</button></div>
     <div class="card-b"><table><thead><tr><th>ID</th><th>항목</th><th>설명(설문에 표시)</th><th>적용</th><th>가중치</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
@@ -429,8 +434,11 @@ function viewSurvey(){
   const row = (label, html) => `<div class="row" style="align-items:flex-start"><label style="width:120px;padding-top:5px">${label}</label><div style="flex:1">${html}</div></div>`;
   return `<section class="card"><div class="card-h"><b>안내 문구</b><span class="muted">설문 첫 화면과 마지막 화면에 보입니다.</span></div><div class="card-b">
       ${row('첫 화면 안내', `<textarea data-b="survey||intro">${esc(s.intro)}</textarea>`)}
+      ${row('이름 안내(빨간 글씨)', `<textarea data-b="survey||nameNotice">${esc(s.nameNotice)}</textarea>`)}
+      ${row('비밀번호 안내', `<textarea data-b="survey||pinNote">${esc(s.pinNote)}</textarea>`)}
       ${row('주요 업무 단계', `<textarea data-b="survey||majorIntro">${esc(s.majorIntro)}</textarea>`)}
       ${row('기타 업무 단계', `<textarea data-b="survey||otherIntro">${esc(s.otherIntro)}</textarea>`)}
+      ${row('제출하기 단계', `<textarea data-b="survey||submitIntro">${esc(s.submitIntro)}</textarea>`)}
       ${row('제출 후 인사', `<textarea data-b="survey||closingMessage">${esc(s.closingMessage)}</textarea>`)}
     </div></section>
     <section class="card"><div class="card-h"><b>점수 보기</b><span class="muted">1점부터 5점까지 각 점수 아래에 보일 말</span></div><div class="card-b">
@@ -459,6 +467,7 @@ function viewCheck(){
 function target(coll, key){
   if (coll === 'meta') return D.meta;
   if (coll === 'survey') return D.survey;
+  if (coll === 'period'){ const [cid, pid] = key.split('/'); return (D.criteria.find(c=>c.id===cid)?.periods || []).find(p=>p.id===pid); }
   if (coll === 'excluded') return D.excluded[+key];
   if (coll === 'groups') return D.groups.find(g=>g.code===key);
   return D[coll].find(x=>x.id===key);

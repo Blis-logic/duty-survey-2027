@@ -8,6 +8,9 @@ window.TASK_DATA = {
   "survey": {
     "endpoint": "https://script.google.com/macros/s/AKfycbzpJxflz5rinDMMqnQyUhtV_A3rLJ4cE85gEuKtV_-q8tv-Nazcb5_DwIQv4ZQDrw/exec",
     "intro": "2026학년도에 운영한 업무의 곤란도를 조사합니다. 조사 결과는 2027학년도 업무분장 편성을 위한 기초 데이터로 활용됩니다. 응답은 익명으로 처리하며, 본인이 맡았던 업무인지도 묻지 않습니다.",
+    "nameNotice": "이름은 중복 제출을 막고, 중간에 저장한 응답을 다시 불러오는 데에만 사용합니다. 이름은 원래대로 되돌릴 수 없는 값으로 암호화되어 저장되며, 이름 자체는 어디에도 기록되지 않습니다. 설문 결과(점수와 의견)에는 이름이 절대 반영되지 않습니다.",
+    "pinNote": "다른 사람이 내 이름으로 응답을 열어 보지 못하도록 숫자 4자리 비밀번호를 정해 주세요. 이어서 하거나 제출한 응답을 고칠 때 필요합니다.",
+    "submitIntro": "입력한 내용을 확인해 주세요. 고칠 업무는 [수정]을 눌러 바꾼 뒤 다시 이 단계로 오면 됩니다. 이미 제출했더라도 다시 제출하면 이전 응답을 대신합니다.",
     "majorIntro": "학교 운영에 미치는 영향과 부담이 큰 주요 업무입니다. 업무마다 4개 항목을 평가해 주세요.",
     "otherIntro": "주요 업무 외의 업무입니다. 업무마다 종합 곤란도 한 항목만 평가해 주세요.",
     "scaleLabels": [
@@ -43,29 +46,73 @@ window.TASK_DATA = {
       "id": "c1",
       "name": "업무량(시간)",
       "desc": "1년간 드는 총 시간과 반복 빈도",
-      "weight": 1,
+      "weight": 0.35,
       "scope": "major"
     },
     {
       "id": "c2",
       "name": "난이도(전문성)",
       "desc": "규정·NEIS 등 알아야 하는 정도, 처음 맡아도 할 수 있는지",
-      "weight": 1,
+      "weight": 0.2,
       "scope": "major"
     },
     {
       "id": "c3",
       "name": "책임·민원 부담",
       "desc": "실수했을 때 파장, 외부(학부모·타교·교육청) 대응, 감사 위험",
-      "weight": 1,
+      "weight": 0.3,
       "scope": "major"
     },
     {
       "id": "c4",
       "name": "시기 집중도",
-      "desc": "학기 초·방학 등 특정 시기에 일이 몰리는 정도",
-      "weight": 1,
-      "scope": "major"
+      "desc": "업무가 몰리는 시기를 모두 고르세요. 학기 중 고른 시기 수가 점수(최대 5점)가 되고, 방학은 점수와 따로 '방학 중 근무'로 기록되어 가산점 검토에 쓰입니다.",
+      "weight": 0.15,
+      "scope": "major",
+      "type": "periods",
+      "periods": [
+        {
+          "id": "p1",
+          "name": "1학기 초",
+          "kind": "semester"
+        },
+        {
+          "id": "p2",
+          "name": "1학기 중",
+          "kind": "semester"
+        },
+        {
+          "id": "p3",
+          "name": "1학기 말",
+          "kind": "semester"
+        },
+        {
+          "id": "p4",
+          "name": "여름방학",
+          "kind": "vacation"
+        },
+        {
+          "id": "p5",
+          "name": "2학기 초",
+          "kind": "semester"
+        },
+        {
+          "id": "p6",
+          "name": "2학기 중",
+          "kind": "semester"
+        },
+        {
+          "id": "p7",
+          "name": "2학기 말",
+          "kind": "semester"
+        },
+        {
+          "id": "p8",
+          "name": "겨울방학",
+          "kind": "vacation"
+        }
+      ],
+      "noneLabel": "특별히 몰리는 시기 없음"
     },
     {
       "id": "c0",

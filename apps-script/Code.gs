@@ -5,30 +5,37 @@
  * 웹 앱으로 배포한다. 자세한 순서는 같은 폴더의 설치방법.md 참고.
  *
  * 시트 구성
- *   응답  : 한 줄 = 한 사람이 한 업무의 한 항목에 매긴 점수
- *   의견  : 업무별 자유 의견
- *   제출  : 제출 한 건당 한 줄 (참여 인원 확인용)
- *   항목  : 평가 항목과 가중치 (설문이 보낸 최신값)
- *   요약  : 업무 단위별 평균·곤란도 점수 (제출할 때마다 다시 계산)
+ *   응답    : 한 줄 = 한 사람이 한 업무의 한 항목에 매긴 점수   (이름 정보 없음)
+ *   의견    : 업무별 자유 의견                                  (이름 정보 없음)
+ *   제출    : 제출 한 건당 한 줄 (참여 인원 확인용)              (이름 정보 없음)
+ *   항목    : 평가 항목과 가중치
+ *   요약    : 업무 단위별 평균·곤란도 점수
+ *   참여자  : 중복 제출 방지·중간 저장용. 이름은 비밀키로 HMAC 처리한 값만 저장(복원 불가)
  *
- * 익명 원칙: 이름·이메일·IP 등 개인을 알 수 있는 정보는 받지도 저장하지도 않는다.
+ * 이름 처리 원칙
+ *   - 이름은 저장하지 않는다. 서버 비밀키(스크립트 속성 NAME_SECRET)로 HMAC-SHA256 처리한 값만 '참여자' 시트에 둔다.
+ *   - 점수·의견이 기록되는 결과 시트(응답·의견·제출·요약)에는 이름이나 그 변환값을 남기지 않는다.
+ *   - 다른 사람이 내 이름으로 응답을 열지 못하도록 숫자 4자리 비밀번호를 함께 확인한다.
  */
 
-var SHEET = { resp: '응답', comment: '의견', sub: '제출', crit: '항목', summary: '요약' };
+var SHEET = { resp: '응답', comment: '의견', sub: '제출', crit: '항목', summary: '요약', people: '참여자' };
 var HEADERS = {
-  resp: ['제출ID', '제출시각', '데이터버전', '단위ID', '단위명', '주요업무', '항목ID', '항목', '점수'],
+  resp: ['제출ID', '제출시각', '데이터버전', '단위ID', '단위명', '주요업무', '항목ID', '항목', '점수', '선택한 시기', '방학 근무 수'],
   comment: ['제출ID', '제출시각', '단위ID', '단위명', '의견'],
   sub: ['제출ID', '제출시각', '데이터버전', '응답한 업무 수', '의견 수'],
-  crit: ['항목ID', '항목', '적용', '가중치']
+  crit: ['항목ID', '항목', '적용', '가중치'],
+  people: ['이름키(암호화·복원 불가)', '비밀번호 확인값', '상태', '처음 시각', '마지막 저장', '제출ID', '저장 내용', '실패 횟수', '잠금 해제 시각']
 };
-var LIMITS = { answers: 300, comment: 2000, text: 200 };
+var P = { key: 0, pin: 1, status: 2, created: 3, saved: 4, subId: 5, data: 6, fails: 7, lockUntil: 8 };
+var LIMITS = { answers: 300, comment: 2000, text: 200, data: 45000, fails: 5, lockMinutes: 10 };
 
 /** 처음 한 번 실행: 시트를 만들고 권한을 승인받는다. */
 function setup() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  ['resp', 'comment', 'sub', 'crit'].forEach(function (k) { ensureSheet_(ss, SHEET[k], HEADERS[k]); });
+  ['resp', 'comment', 'sub', 'crit', 'people'].forEach(function (k) { ensureSheet_(ss, SHEET[k], HEADERS[k]); });
   var sum = ss.getSheetByName(SHEET.summary) || ss.insertSheet(SHEET.summary);
   if (sum.getLastRow() === 0) sum.getRange(1, 1).setValue('아직 응답이 없습니다.');
+  secret_();
   return '준비 완료';
 }
 
@@ -36,46 +43,77 @@ function setup() {
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('곤란도 조사')
     .addItem('요약 다시 계산', 'updateSummary')
+    .addItem('비밀번호 초기화(선생님 요청 시)', 'resetPin')
     .addToUi();
 }
 
-/** 주소 확인용: 브라우저에서 웹 앱 주소를 열면 이 메시지가 보인다. */
+/** 주소 확인용 */
 function doGet() {
   return json_({ ok: true, message: '업무 곤란도 조사 응답을 받고 있습니다.' });
 }
 
-/** 설문 제출 받기 */
+/**
+ * 설문 요청 받기
+ *   login  : {name, pin}            → 처음이면 등록, 있으면 저장된 응답을 돌려줌
+ *   save   : {name, pin, draft}     → 중간 저장
+ *   submit : {name, pin, answers, criteria, version, draft} → 최종 제출(이전 제출이 있으면 대체)
+ *            answers[i] = {unit, name, major, scores:{항목ID: 1~5}, detail:{항목ID: [선택한 시기 이름]}, comment}
+ */
 function doPost(e) {
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(20000);
     var p = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    check_(p);
-
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var action = String(p.action || '');
+    if (['login', 'save', 'submit'].indexOf(action) < 0) throw new Error('알 수 없는 요청입니다. 설문 페이지를 새로 고쳐 주세요.');
+
+    var who = login_(ss, p.name, p.pin);
+    var rec = who.rec, now = new Date();
+
+    if (action === 'login') {
+      return json_({ ok: true, status: rec[P.subId] ? 'submitted' : (rec[P.data] ? 'draft' : 'new'),
+        draft: rec[P.data] ? JSON.parse(rec[P.data]) : null, savedAt: rec[P.saved] ? new Date(rec[P.saved]).toISOString() : null });
+    }
+
+    if (action === 'save') {
+      var draft = checkDraft_(p.draft);
+      rec[P.data] = draft; rec[P.saved] = now;
+      if (!rec[P.subId]) rec[P.status] = '작성 중';
+      writePerson_(who);
+      return json_({ ok: true, savedAt: now.toISOString() });
+    }
+
+    // submit
+    check_(p);
     var id = Utilities.getUuid().slice(0, 8);
-    var now = new Date();
     var version = text_(p.version);
     var critName = {};
     p.criteria.forEach(function (c) { critName[c.id] = text_(c.name); });
-
     var rows = [], comments = [];
     p.answers.forEach(function (a) {
+      var detail = a.detail || {}, vac = a.vacation || {};
       Object.keys(a.scores).forEach(function (cid) {
-        var v = a.scores[cid];
-        rows.push([id, now, version, text_(a.unit), text_(a.name), a.major ? '주요' : '', text_(cid), critName[cid] || text_(cid), Number(v)]);
+        var d = Array.isArray(detail[cid]) ? detail[cid].slice(0, 12).map(function (x) { return String(x).slice(0, 20); }).join(', ') : '';
+        var v = cid in vac ? Math.max(0, Math.min(12, Math.floor(Number(vac[cid]) || 0))) : '';
+        rows.push([id, now, version, text_(a.unit), text_(a.name), a.major ? '주요' : '', text_(cid), critName[cid] || text_(cid), round_(Number(a.scores[cid])), safe_(d), v]);
       });
-      var cm = String(a.comment || '').trim();
-      if (cm) comments.push([id, now, text_(a.unit), text_(a.name), safe_(cm.slice(0, LIMITS.comment))]);
+      var cm = String(a.comment || '').trim().slice(0, LIMITS.comment);
+      if (cm) comments.push([id, now, text_(a.unit), text_(a.name), safe_(cm)]);
     });
+    var saved = checkDraft_(p.draft || {});
 
+    var replaced = false;
+    if (rec[P.subId]) { removeSubmission_(ss, String(rec[P.subId])); replaced = true; }
     append_(ensureSheet_(ss, SHEET.resp, HEADERS.resp), rows);
     append_(ensureSheet_(ss, SHEET.comment, HEADERS.comment), comments);
     append_(ensureSheet_(ss, SHEET.sub, HEADERS.sub), [[id, now, version, p.answers.length, comments.length]]);
     writeCriteria_(ss, p.criteria);
-    updateSummary();
 
-    return json_({ ok: true, id: id });
+    rec[P.status] = '제출 완료'; rec[P.subId] = id; rec[P.saved] = now; rec[P.data] = saved;
+    writePerson_(who);
+    updateSummary();
+    return json_({ ok: true, replaced: replaced });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
   } finally {
@@ -94,50 +132,146 @@ function updateSummary() {
     .filter(function (r) { return r[0] !== ''; })
     .map(function (r) { return { id: String(r[0]), name: String(r[1]), weight: Number(r[3]) || 0 }; });
   var data = resp.getDataRange().getValues().slice(1).filter(function (r) { return r[0] !== ''; });
-  var submissions = Math.max(ensureSheet_(ss, SHEET.sub, HEADERS.sub).getLastRow() - 1, 0);
+  var submissions = ensureSheet_(ss, SHEET.sub, HEADERS.sub).getDataRange().getValues().slice(1)
+    .filter(function (r) { return r[0] !== ''; }).length;
 
   var commentCount = {};
   ensureSheet_(ss, SHEET.comment, HEADERS.comment).getDataRange().getValues().slice(1)
     .forEach(function (r) { if (r[2] !== '') commentCount[r[2]] = (commentCount[r[2]] || 0) + 1; });
 
-  // 단위 → 항목 → {합, 점수 개수}, 단위 → 응답한 제출ID 집합
+  // 단위 → 항목별 합계, 단위 → 제출ID별 {항목: 점수}, 방학 근무
+  var weight = {};
+  crits.forEach(function (c) { weight[c.id] = c.weight; });
   var units = {}, order = [];
   data.forEach(function (r) {
     var uid = String(r[3]);
-    if (!units[uid]) { units[uid] = { name: r[4], major: r[5], c: {}, who: {} }; order.push(uid); }
-    var u = units[uid]; u.name = r[4]; u.major = r[5]; u.who[r[0]] = true;
+    if (!units[uid]) { units[uid] = { name: r[4], major: r[5], c: {}, subs: {}, vac: {} }; order.push(uid); }
+    var u = units[uid]; u.name = r[4]; u.major = r[5];
+    var sub = u.subs[r[0]] || (u.subs[r[0]] = {});
+    if (r[8] === '') return;
+    var v = Number(r[8]);
+    sub[r[6]] = v;
     var s = u.c[r[6]] || (u.c[r[6]] = { sum: 0, n: 0 });
-    if (r[8] !== '') { s.sum += Number(r[8]); s.n++; }
+    s.sum += v; s.n++;
+    if (r[10] !== '' && r[10] != null) u.vac[r[0]] = Number(r[10]) > 0;
   });
   order.sort();
 
-  var head = ['단위ID', '단위명', '주요업무', '응답자 수', '곤란도 점수'];
-  crits.forEach(function (c) { head.push(c.name + ' 평균', c.name + ' 응답 수'); });
-  head.push('의견 수');
+  var head = ['단위ID', '단위명', '주요업무', '응답자 수', '곤란도 점수(절사평균)', '단순 평균', '표준편차', '비고'];
+  crits.forEach(function (c) { head.push(c.name + ' 평균'); });
+  head.push('방학 근무 응답률', '의견 수');
 
   var table = order.map(function (uid) {
-    var u = units[uid], wsum = 0, ssum = 0;
-    var row = [uid, u.name, u.major, Object.keys(u.who).length, ''];
-    crits.forEach(function (c) {
-      var s = u.c[c.id];
-      if (!s) { row.push('', ''); return; }
-      var avg = s.n ? s.sum / s.n : '';
-      row.push(avg === '' ? '' : round_(avg), s.n);
-      if (avg !== '' && c.weight > 0) { wsum += c.weight; ssum += c.weight * avg; }
-    });
-    row[4] = wsum ? round_(ssum / wsum) : '';
+    var u = units[uid];
+    // 한 사람의 이 업무 곤란도 = 그 사람이 매긴 항목 점수의 가중 평균
+    var scores = Object.keys(u.subs).map(function (sid) {
+      var w = 0, s = 0, x = u.subs[sid];
+      Object.keys(x).forEach(function (cid) { var k = weight[cid] || 0; if (k > 0) { w += k; s += k * x[cid]; } });
+      return w ? s / w : null;
+    }).filter(function (v) { return v !== null; });
+    var st = stats_(scores);
+    var notes = [];
+    if (st.n < 10) notes.push('응답 10명 미만: 참고용');
+    if (st.sd >= 1) notes.push('의견 차이 큼: 협의 필요');
+    var row = [uid, u.name, u.major, st.n, st.trim, st.mean, st.sd, notes.join(' / ')];
+    crits.forEach(function (c) { var s = u.c[c.id]; row.push(s && s.n ? round_(s.sum / s.n) : ''); });
+    var vk = Object.keys(u.vac);
+    row.push(vk.length ? round_(vk.filter(function (k) { return u.vac[k]; }).length / vk.length * 100) + '%' : '');
     row.push(commentCount[uid] || 0);
     return row;
   });
 
   sum.clearContents();
-  sum.getRange(1, 1).setValue('총 제출 ' + submissions + '건 · 계산 시각 ' +
+  sum.getRange(1, 1).setValue('총 제출 ' + submissions + '명 · 계산 시각 ' +
     Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm'));
-  sum.getRange(2, 1).setValue('곤란도 점수 = 항목별 평균(1~5점)을 가중치로 평균한 값. 2027학년도 업무분장 편성의 기초 데이터.');
+  sum.getRange(2, 1).setValue('곤란도 점수 = 한 사람이 매긴 항목 점수의 가중 평균(1~5점)을 모아, 응답 10명 이상이면 위·아래 10%를 뺀 절사평균. ' +
+    '가중치는 항목 시트 참고. 방학 근무 응답률은 가산점 검토용. 2027학년도 업무분장 편성의 기초 데이터.');
   sum.getRange(4, 1, 1, head.length).setValues([head]).setFontWeight('bold');
   if (table.length) sum.getRange(5, 1, table.length, head.length).setValues(table);
   sum.setFrozenRows(4);
   return table.length;
+}
+
+/** 메뉴: 비밀번호를 잊은 선생님의 비밀번호를 초기화한다. 다음 접속 때 새 비밀번호로 정해진다. */
+function resetPin() {
+  var ui = SpreadsheetApp.getUi();
+  var res = ui.prompt('비밀번호 초기화', '비밀번호를 잊은 선생님의 이름을 설문에 입력한 그대로 적어 주세요.\n(이름은 저장하지 않고 암호화 값으로만 찾습니다)', ui.ButtonSet.OK_CANCEL);
+  if (res.getSelectedButton() !== ui.Button.OK) return;
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var key = nameKey_(normName_(res.getResponseText()));
+  var who = findPerson_(ss, key);
+  if (!who) { ui.alert('해당 이름으로 시작한 응답이 없습니다.'); return; }
+  who.rec[P.pin] = ''; who.rec[P.fails] = 0; who.rec[P.lockUntil] = '';
+  writePerson_(who);
+  ui.alert('초기화했습니다. 그 선생님이 다음에 이름을 입력할 때 새 비밀번호를 정하면, 저장된 응답을 그대로 이어서 할 수 있습니다.');
+}
+
+/* ---------- 이름·비밀번호 ---------- */
+
+function login_(ss, name, pin) {
+  var n = normName_(name);
+  if (n.length < 2 || n.length > 20) throw new Error('이름을 2~20자로 입력해 주세요.');
+  pin = String(pin == null ? '' : pin);
+  if (!/^\d{4}$/.test(pin)) throw new Error('비밀번호는 숫자 4자리로 입력해 주세요.');
+  var key = nameKey_(n), pinCheck = hmac_(key + '|' + pin);
+  var now = new Date();
+  var who = findPerson_(ss, key);
+  if (!who) {
+    var sh = ensureSheet_(ss, SHEET.people, HEADERS.people);
+    var rec = [key, pinCheck, '시작', now, '', '', '', 0, ''];
+    append_(sh, [rec]);
+    return { sh: sh, row: sh.getLastRow(), rec: rec };
+  }
+  var r = who.rec;
+  if (r[P.lockUntil] && new Date(r[P.lockUntil]) > now) {
+    throw new Error('비밀번호를 여러 번 틀려 잠시 잠겼습니다. ' + LIMITS.lockMinutes + '분 뒤에 다시 시도해 주세요.');
+  }
+  if (!r[P.pin]) { r[P.pin] = pinCheck; }            // 담당자가 초기화한 경우: 새 비밀번호로 정함
+  else if (r[P.pin] !== pinCheck) {
+    r[P.fails] = (Number(r[P.fails]) || 0) + 1;
+    var left = LIMITS.fails - r[P.fails];
+    if (left <= 0) { r[P.fails] = 0; r[P.lockUntil] = new Date(now.getTime() + LIMITS.lockMinutes * 60000); }
+    writePerson_(who);
+    throw new Error(left > 0
+      ? '이 이름으로 이미 시작한 응답이 있는데 비밀번호가 맞지 않습니다. (남은 기회 ' + left + '번) 같은 이름의 선생님이 있다면 이름 뒤에 교과를 붙여 입력해 주세요. 예: 김민수수학'
+      : '비밀번호를 여러 번 틀려 ' + LIMITS.lockMinutes + '분 동안 잠겼습니다.');
+  }
+  r[P.fails] = 0; r[P.lockUntil] = '';
+  return who;
+}
+
+function findPerson_(ss, key) {
+  var sh = ensureSheet_(ss, SHEET.people, HEADERS.people);
+  var vals = sh.getDataRange().getValues();
+  for (var i = 1; i < vals.length; i++) {
+    if (vals[i][P.key] === key) {
+      var rec = vals[i].slice(0, HEADERS.people.length);
+      while (rec.length < HEADERS.people.length) rec.push('');
+      return { sh: sh, row: i + 1, rec: rec };
+    }
+  }
+  return null;
+}
+
+function writePerson_(who) {
+  who.sh.getRange(who.row, 1, 1, HEADERS.people.length).setValues([who.rec]);
+}
+
+/** 공백을 없애고 유니코드 정규화한 이름 (저장하지 않음) */
+function normName_(name) { return String(name == null ? '' : name).normalize('NFC').replace(/\s+/g, ''); }
+function nameKey_(n) { return hmac_('name|' + n); }
+
+function hmac_(v) {
+  var sig = Utilities.computeHmacSha256Signature(v, secret_(), Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(sig).replace(/=+$/, '');
+}
+
+/** 이름 암호화에 쓰는 비밀키. 처음 한 번 만들어 스크립트 속성에 둔다(시트에는 없음). */
+function secret_() {
+  var props = PropertiesService.getScriptProperties();
+  var s = props.getProperty('NAME_SECRET');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('NAME_SECRET', s); }
+  return s;
 }
 
 /* ---------- 내부 도우미 ---------- */
@@ -150,8 +284,50 @@ function check_(p) {
     if (!a || typeof a.unit !== 'string' || !a.scores || typeof a.scores !== 'object') throw new Error('업무 응답 형식이 올바르지 않습니다.');
     Object.keys(a.scores).forEach(function (k) {
       var v = a.scores[k];
-      if (!(typeof v === 'number' && v >= 1 && v <= 5 && Math.floor(v) === v)) throw new Error('점수는 1~5 사이의 정수여야 합니다.');
+      if (!(typeof v === 'number' && v >= 1 && v <= 5)) throw new Error('점수는 1~5 사이여야 합니다.');
     });
+  });
+}
+
+/** 1~5점 척도 문항의 답 */
+function checkScore_(v) {
+  if (!(typeof v === 'number' && v >= 1 && v <= 5 && Math.floor(v) === v)) throw new Error('점수는 1~5 사이의 정수여야 합니다.');
+}
+
+/** 중간 저장 내용: {단위ID: {항목ID: 점수 또는 [시기ID…], comment: 글}} */
+function checkDraft_(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('저장할 내용이 올바르지 않습니다.');
+  var keys = Object.keys(d);
+  if (keys.length > LIMITS.answers) throw new Error('저장할 내용이 너무 많습니다.');
+  var clean = {};
+  keys.forEach(function (u) {
+    var a = d[u]; if (!a || typeof a !== 'object') return;
+    var o = clean[String(u).slice(0, 20)] = {};
+    Object.keys(a).forEach(function (k) {
+      if (k === 'comment') { var c = String(a[k] || '').slice(0, LIMITS.comment); if (c) o.comment = c; }
+      else if (Array.isArray(a[k])) {
+        if (a[k].length > 12) throw new Error('시기 선택이 너무 많습니다.');
+        o[String(k).slice(0, 20)] = a[k].map(function (x) { return String(x).slice(0, 20); });
+      }
+      else { checkScore_(a[k]); o[String(k).slice(0, 20)] = a[k]; }
+    });
+  });
+  var s = JSON.stringify(clean);
+  if (s.length > LIMITS.data) throw new Error('저장할 내용이 너무 깁니다. 의견을 조금 줄여 주세요.');
+  return s;
+}
+
+/** 이전 제출을 결과 시트에서 지운다(다시 제출하면 대체). */
+function removeSubmission_(ss, id) {
+  [[SHEET.resp, HEADERS.resp], [SHEET.comment, HEADERS.comment], [SHEET.sub, HEADERS.sub]].forEach(function (x) {
+    var sh = ensureSheet_(ss, x[0], x[1]);
+    var vals = sh.getDataRange().getValues();
+    if (vals.length < 2) return;
+    var keep = vals.slice(1).filter(function (r) { return String(r[0]) !== id; });
+    if (keep.length === vals.length - 1) return;
+    var width = vals[0].length;
+    sh.getRange(2, 1, vals.length - 1, width).clearContent();
+    if (keep.length) sh.getRange(2, 1, keep.length, width).setValues(keep);
   });
 }
 
@@ -192,6 +368,19 @@ function text_(v) { return safe_(String(v == null ? '' : v).slice(0, LIMITS.text
 function safe_(s) { return /^[=+\-@]/.test(s) ? "'" + s : s; }
 
 function round_(n) { return Math.round(n * 100) / 100; }
+
+/** 응답 수·단순 평균·절사평균(10명 이상이면 위·아래 10% 제외)·표준편차(표본) */
+function stats_(xs) {
+  var n = xs.length;
+  if (!n) return { n: 0, mean: '', trim: '', sd: '' };
+  var sorted = xs.slice().sort(function (a, b) { return a - b; });
+  var mean = xs.reduce(function (a, b) { return a + b; }, 0) / n;
+  var cut = n >= 10 ? Math.floor(n * 0.1) : 0;
+  var kept = sorted.slice(cut, n - cut);
+  var trim = kept.reduce(function (a, b) { return a + b; }, 0) / kept.length;
+  var sd = n > 1 ? Math.sqrt(xs.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / (n - 1)) : 0;
+  return { n: n, mean: round_(mean), trim: round_(trim), sd: round_(sd) };
+}
 
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
