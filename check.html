@@ -92,7 +92,7 @@ else {
   var timer = setTimeout(function () { finish(false, '15초 동안 응답이 없습니다. 학교망에서 script.google.com 또는 script.googleusercontent.com 접속이 막혔을 수 있습니다. 전산 담당자에게 두 주소의 허용을 요청해 주세요.'); }, 15000);
   try {
     var xhr = new XMLHttpRequest();
-    xhr.open('GET', endpoint, true);
+    xhr.open('GET', endpoint + (endpoint.indexOf('?') < 0 ? '?' : '&') + 'ping=1', true);
     xhr.onload = function () {
       clearTimeout(timer);
       var ok = false; try { ok = JSON.parse(xhr.responseText).ok === true; } catch (e) { ok = false; }

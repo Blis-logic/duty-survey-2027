@@ -1,0 +1,1811 @@
+<!-- 자동 생성 파일: tools/build-gas.js 로 만든다. 직접 고치지 말 것 -->
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>업무 곤란도 조사</title>
+<script>
+// 업무분장 기준 데이터. 편집기(editor.html)에서 열어 고치고 저장한다.
+window.TASK_DATA = {
+  "meta": {
+    "title": "2027학년도 업무분장 편성을 위한 업무 곤란도 조사",
+    "source": "2026 업무분장(변경).hwp (2026.2.6.)",
+    "updated": "2026-12-01"
+  },
+  "survey": {
+    "endpoint": "https://script.google.com/macros/s/AKfycbzpJxflz5rinDMMqnQyUhtV_A3rLJ4cE85gEuKtV_-q8tv-Nazcb5_DwIQv4ZQDrw/exec",
+    "intro": "2026학년도에 운영한 업무의 곤란도를 조사합니다. 조사 결과는 2027학년도 업무분장 편성을 위한 기초 데이터로 활용됩니다. 응답은 익명으로 처리하며, 본인이 맡았던 업무인지도 묻지 않습니다.",
+    "nameNotice": "이름은 중복 제출을 막고, 중간에 저장한 응답을 다시 불러오는 데에만 사용합니다. 이름은 원래대로 되돌릴 수 없는 값으로 암호화되어 저장되며, 이름 자체는 어디에도 기록되지 않습니다. 설문 결과(점수와 의견)에는 이름이 절대 반영되지 않습니다.",
+    "pinNote": "다른 사람이 내 이름으로 응답을 열어 보지 못하도록 숫자 4자리 비밀번호를 정해 주세요. 이어서 하거나 제출한 응답을 고칠 때 필요합니다.",
+    "pinLostNote": "비밀번호를 잊었다면 업무분장 담당자에게 초기화를 요청하세요. 초기화한 뒤 같은 이름과 새 비밀번호로 들어오면 저장한 응답을 그대로 이어서 할 수 있습니다.",
+    "submitIntro": "입력한 내용을 확인해 주세요. 고칠 업무는 [수정]을 눌러 바꾼 뒤 다시 이 단계로 오면 됩니다. 이미 제출했더라도 다시 제출하면 이전 응답을 대신합니다.",
+    "majorIntro": "학교 운영에 미치는 영향과 부담이 큰 주요 업무입니다. 업무마다 4개 항목을 평가해 주세요.",
+    "otherIntro": "주요 업무 외의 업무입니다. 업무마다 종합 곤란도 한 항목만 평가해 주세요.",
+    "scaleLabels": [
+      "매우 낮음",
+      "낮음",
+      "보통",
+      "높음",
+      "매우 높음"
+    ],
+    "commentEnabled": true,
+    "commentLabel": "이 업무에 대한 의견 (선택)",
+    "commentPlaceholder": "어려운 점, 업무를 나누거나 합치는 방법, 개선 아이디어 등을 자유롭게 적어 주세요. 이름이나 본인을 알 수 있는 내용은 적지 마세요.",
+    "commentMaxLength": 500,
+    "closingMessage": "응답해 주셔서 감사합니다. 결과는 업무분장 협의 자료로만 사용합니다."
+  },
+  "rules": [
+    "모든 업무는 파편화하여 곤란도를 측정한다.",
+    "성격이 같은 파편은 측정 단위로 묶는다. 상위 분류(A1, A2, B1 …)가 다르면 묶지 않는다.",
+    "다른 담당자의 업무를 돕는 '지원' 업무는 파편 목록에서 제외한다.",
+    "2027 배정 때 측정 단위를 쪼갤 수 있다. 쪼개면 단위 곤란도를 파편 수로 똑같이 나눈다.",
+    "한 파편이 여러 배정 묶음에 속할 수 있지만 실제 배정과 곤란도 합산은 한 번만 한다.",
+    "2027 배정 시 교사의 교과는 고려하지 않는다.",
+    "설문은 익명이며 본인 담당 업무 여부도 묻지 않는다."
+  ],
+  "majorRules": [
+    "연중 계속되거나 처리량이 많다.",
+    "회계·채용·개인정보처럼 감사나 민원 위험이 있다.",
+    "NEIS 등 전문 지식이 필요하다.",
+    "학교 전체 일정이나 다른 교사의 업무에 직접 영향을 준다."
+  ],
+  "criteria": [
+    {
+      "id": "c1",
+      "name": "업무량(시간)",
+      "desc": "1년간 드는 총 시간과 반복 빈도",
+      "weight": 0.35,
+      "scope": "major"
+    },
+    {
+      "id": "c2",
+      "name": "난이도(전문성)",
+      "desc": "규정·NEIS 등 알아야 하는 정도, 처음 맡아도 할 수 있는지",
+      "weight": 0.2,
+      "scope": "major"
+    },
+    {
+      "id": "c3",
+      "name": "책임·민원 부담",
+      "desc": "실수했을 때 파장, 외부(학부모·타교·교육청) 대응, 감사 위험",
+      "weight": 0.3,
+      "scope": "major"
+    },
+    {
+      "id": "c4",
+      "name": "시기 집중도",
+      "desc": "업무가 몰리는 시기를 모두 고르세요. 학기 중 고른 시기 수가 점수(최대 5점)가 되고, 방학은 점수와 따로 '방학 중 근무'로 기록되어 가산점 검토에 쓰입니다.",
+      "weight": 0.15,
+      "scope": "major",
+      "type": "periods",
+      "periods": [
+        {
+          "id": "p1",
+          "name": "1학기 초",
+          "kind": "semester"
+        },
+        {
+          "id": "p2",
+          "name": "1학기 중",
+          "kind": "semester"
+        },
+        {
+          "id": "p3",
+          "name": "1학기 말",
+          "kind": "semester"
+        },
+        {
+          "id": "p4",
+          "name": "여름방학",
+          "kind": "vacation"
+        },
+        {
+          "id": "p5",
+          "name": "2학기 초",
+          "kind": "semester"
+        },
+        {
+          "id": "p6",
+          "name": "2학기 중",
+          "kind": "semester"
+        },
+        {
+          "id": "p7",
+          "name": "2학기 말",
+          "kind": "semester"
+        },
+        {
+          "id": "p8",
+          "name": "겨울방학",
+          "kind": "vacation"
+        }
+      ],
+      "noneLabel": "특별히 몰리는 시기 없음"
+    },
+    {
+      "id": "c0",
+      "name": "종합 곤란도",
+      "desc": "이 업무의 전반적인 어려움",
+      "weight": 1,
+      "scope": "other"
+    }
+  ],
+  "excluded": [
+    {
+      "dept": "교무기획부",
+      "role": "부장",
+      "tasks": "교무기획부 기획 / 교육계획서 수립 / 학칙 및 제규정 관리 / 인사자문위원회 및 교무위원회 운영 / 학교행사 및 회의 실시 / 교원 성과 관리(다면평가·성과급) / 교원 정원관리 / 교직원 훈·포상 / 학교자체평가 / 교권보호 / 타 부서 소관 외 업무",
+      "surveyNote": "부장 업무는 곤란도를 측정하지 않습니다."
+    },
+    {
+      "dept": "교육과정부",
+      "role": "부장",
+      "tasks": "교육과정부 기획 / 교육과정 편성 / 교육과정 담당자 협의회 주관 / 강좌 개설 및 시간표 작성 / 교육과정위원회 운영 / NEIS 수업 과목·수강 학생 편성 / 신설 과목 개발 및 적용 / 소관 업무 총괄",
+      "surveyNote": "부장 업무는 곤란도를 측정하지 않습니다."
+    },
+    {
+      "dept": "온라인공동교육과정부",
+      "role": "부장",
+      "tasks": "2027 신설 부서. 역할 미정.",
+      "surveyNote": "2027학년도에 새로 생기는 부서로, 부장의 역할은 아직 정해지지 않아 곤란도를 측정하지 않습니다."
+    }
+  ],
+  "groups": [
+    {
+      "code": "A1",
+      "dept": "교무기획부",
+      "role": "교무·학생"
+    },
+    {
+      "code": "A2",
+      "dept": "교무기획부",
+      "role": "강사"
+    },
+    {
+      "code": "A3",
+      "dept": "교무기획부",
+      "role": "일과"
+    },
+    {
+      "code": "B1",
+      "dept": "교육과정부",
+      "role": "홍보·교과서"
+    },
+    {
+      "code": "B2",
+      "dept": "교육과정부",
+      "role": "공동교육과정Ⅰ"
+    },
+    {
+      "code": "B3",
+      "dept": "교육과정부",
+      "role": "공동교육과정Ⅱ"
+    },
+    {
+      "code": "C0",
+      "dept": "교육연구정보부(2027 폐지)",
+      "role": "부장"
+    },
+    {
+      "code": "C1",
+      "dept": "교육연구정보부(2027 폐지)",
+      "role": "평가"
+    },
+    {
+      "code": "C2",
+      "dept": "교육연구정보부(2027 폐지)",
+      "role": "정보"
+    }
+  ],
+  "fragments": [
+    {
+      "id": "A1-01",
+      "group": "A1",
+      "name": "교육계획서 작성",
+      "origin": "1. 교육계획서 및 학교요람 작성",
+      "note": ""
+    },
+    {
+      "id": "A1-02",
+      "group": "A1",
+      "name": "학교요람 작성",
+      "origin": "1. 교육계획서 및 학교요람 작성",
+      "note": ""
+    },
+    {
+      "id": "A1-03",
+      "group": "A1",
+      "name": "학생생활기록부 운영·연수·관리",
+      "origin": "2. 학생생활기록부 운영·관리",
+      "note": ""
+    },
+    {
+      "id": "A1-06",
+      "group": "A1",
+      "name": "각종 교무자료 작성 및 준비",
+      "origin": "4. 각종 교무자료 작성 및 준비",
+      "note": ""
+    },
+    {
+      "id": "A1-07",
+      "group": "A1",
+      "name": "교육통계",
+      "origin": "5. 교육통계",
+      "note": ""
+    },
+    {
+      "id": "A1-08",
+      "group": "A1",
+      "name": "학생생활 업무",
+      "origin": "6. 학생생활·안전 업무",
+      "note": ""
+    },
+    {
+      "id": "A1-09",
+      "group": "A1",
+      "name": "학생안전 업무",
+      "origin": "6. 학생생활·안전 업무",
+      "note": ""
+    },
+    {
+      "id": "A1-10",
+      "group": "A1",
+      "name": "보건",
+      "origin": "7. 보건",
+      "note": ""
+    },
+    {
+      "id": "A2-01",
+      "group": "A2",
+      "name": "기간제 교사 채용",
+      "origin": "1. 기간제 및 강사 채용 업무",
+      "note": ""
+    },
+    {
+      "id": "A2-02",
+      "group": "A2",
+      "name": "강사 채용",
+      "origin": "1. 기간제 및 강사 채용 업무",
+      "note": ""
+    },
+    {
+      "id": "A2-03",
+      "group": "A2",
+      "name": "강사 관리",
+      "origin": "2. 강사 관리",
+      "note": ""
+    },
+    {
+      "id": "A2-04",
+      "group": "A2",
+      "name": "강사 연수",
+      "origin": "3. 강사 연수",
+      "note": ""
+    },
+    {
+      "id": "A2-05",
+      "group": "A2",
+      "name": "강사 수당 지급",
+      "origin": "4. 강사 수당지급",
+      "note": "B2-07(공동교육과정 강사 수당)과 범위 겹침 확인"
+    },
+    {
+      "id": "A2-06",
+      "group": "A2",
+      "name": "NEIS 시스템 전반 관리",
+      "origin": "5. NEIS 시스템 전반 관리",
+      "note": ""
+    },
+    {
+      "id": "A2-07",
+      "group": "A2",
+      "name": "교강사 NEIS 등록 및 관리",
+      "origin": "6. 교강사 NEIS 등록 및 관리",
+      "note": ""
+    },
+    {
+      "id": "A2-08",
+      "group": "A2",
+      "name": "의무연수 관리",
+      "origin": "7. 각종 연수 관리(의무, 자율연수)",
+      "note": ""
+    },
+    {
+      "id": "A2-09",
+      "group": "A2",
+      "name": "자율연수 관리",
+      "origin": "7. 각종 연수 관리(의무, 자율연수)",
+      "note": ""
+    },
+    {
+      "id": "A3-01",
+      "group": "A3",
+      "name": "학기별 수업계획 작성",
+      "origin": "1. 학기별 수업계획 작성",
+      "note": ""
+    },
+    {
+      "id": "A3-02",
+      "group": "A3",
+      "name": "NEIS 기초시간표 편성",
+      "origin": "2. NEIS 기초, 전체시간표 편성",
+      "note": ""
+    },
+    {
+      "id": "A3-03",
+      "group": "A3",
+      "name": "NEIS 전체시간표 편성",
+      "origin": "2. NEIS 기초, 전체시간표 편성",
+      "note": ""
+    },
+    {
+      "id": "A3-04",
+      "group": "A3",
+      "name": "일과 진행",
+      "origin": "3. 일과 진행 및 결·보강 조치",
+      "note": ""
+    },
+    {
+      "id": "A3-05",
+      "group": "A3",
+      "name": "결·보강 조치",
+      "origin": "3. 일과 진행 및 결·보강 조치",
+      "note": ""
+    },
+    {
+      "id": "A3-06",
+      "group": "A3",
+      "name": "수업 일수·시수 통계 및 확보",
+      "origin": "4. 수업 일수·시수 통계 및 확보",
+      "note": ""
+    },
+    {
+      "id": "A3-07",
+      "group": "A3",
+      "name": "참여학교 일정표(학사일정·행사) 관리 및 안내",
+      "origin": "5. 참여학교 일정표(학사일정, 학교 행사 등) 관리 및 안내",
+      "note": ""
+    },
+    {
+      "id": "A3-08",
+      "group": "A3",
+      "name": "학교 일지 작성",
+      "origin": "6. 학교 일지, 학교현황 작성",
+      "note": ""
+    },
+    {
+      "id": "A3-09",
+      "group": "A3",
+      "name": "학교현황 작성",
+      "origin": "6. 학교 일지, 학교현황 작성",
+      "note": ""
+    },
+    {
+      "id": "A3-10",
+      "group": "A3",
+      "name": "월간 계획 수립",
+      "origin": "7. 월간 계획 수립",
+      "note": ""
+    },
+    {
+      "id": "A3-11",
+      "group": "A3",
+      "name": "관리교사·협력교사 관리",
+      "origin": "8. 관리교사·협력교사 관리",
+      "note": ""
+    },
+    {
+      "id": "A3-12",
+      "group": "A3",
+      "name": "독서 교육",
+      "origin": "9. 독서·인성 교육",
+      "note": ""
+    },
+    {
+      "id": "A3-13",
+      "group": "A3",
+      "name": "인성 교육",
+      "origin": "9. 독서·인성 교육",
+      "note": ""
+    },
+    {
+      "id": "B1-01",
+      "group": "B1",
+      "name": "학교행사 주관",
+      "origin": "1. 학교행사 주관",
+      "note": ""
+    },
+    {
+      "id": "B1-02",
+      "group": "B1",
+      "name": "홍보 기획·운영",
+      "origin": "2. 홍보, 교육과정 설명회, 수업나눔 기획 및 운영 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-03",
+      "group": "B1",
+      "name": "교육과정 설명회 기획·운영",
+      "origin": "2. 홍보, 교육과정 설명회, 수업나눔 기획 및 운영 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-04",
+      "group": "B1",
+      "name": "수업나눔 기획·운영",
+      "origin": "2. 홍보, 교육과정 설명회, 수업나눔 기획 및 운영 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-05",
+      "group": "B1",
+      "name": "대학 연계 교육과정 운영",
+      "origin": "3. 대학 연계 교육과정 운영",
+      "note": ""
+    },
+    {
+      "id": "B1-06",
+      "group": "B1",
+      "name": "과목 개발",
+      "origin": "4. 과목 개발 및 과목 안내서 제작",
+      "note": ""
+    },
+    {
+      "id": "B1-07",
+      "group": "B1",
+      "name": "과목 안내서 제작",
+      "origin": "4. 과목 개발 및 과목 안내서 제작",
+      "note": ""
+    },
+    {
+      "id": "B1-08",
+      "group": "B1",
+      "name": "홈페이지 관리",
+      "origin": "5. 홈페이지, 홍보채널, 전광판 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-09",
+      "group": "B1",
+      "name": "홍보채널 관리",
+      "origin": "5. 홈페이지, 홍보채널, 전광판 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-10",
+      "group": "B1",
+      "name": "전광판 관리",
+      "origin": "5. 홈페이지, 홍보채널, 전광판 관리",
+      "note": ""
+    },
+    {
+      "id": "B1-11",
+      "group": "B1",
+      "name": "교과서 관련 업무",
+      "origin": "6. 교과서 관련 업무",
+      "note": ""
+    },
+    {
+      "id": "B2-01",
+      "group": "B2",
+      "name": "과목 개설 및 교사 수요조사·개설 과목 확정",
+      "origin": "1-1) 과목 개설 및 교사 수요조사 - 개설 과목 확정",
+      "note": ""
+    },
+    {
+      "id": "B2-02",
+      "group": "B2",
+      "name": "학생 모집",
+      "origin": "1-2) 학생 모집 및 NEIS 편제 등록",
+      "note": ""
+    },
+    {
+      "id": "B2-03",
+      "group": "B2",
+      "name": "NEIS 편제 등록",
+      "origin": "1-2) 학생 모집 및 NEIS 편제 등록",
+      "note": ""
+    },
+    {
+      "id": "B2-04",
+      "group": "B2",
+      "name": "타교 수강생 관리",
+      "origin": "1-3) 타교 수강생 관리 등 수강포기자 관리",
+      "note": ""
+    },
+    {
+      "id": "B2-05",
+      "group": "B2",
+      "name": "수강포기자 관리",
+      "origin": "1-3) 타교 수강생 관리 등 수강포기자 관리",
+      "note": ""
+    },
+    {
+      "id": "B2-06",
+      "group": "B2",
+      "name": "공동교육과정 강사 관리",
+      "origin": "1-4) 강사 관리 및 수당 관련 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B2-07",
+      "group": "B2",
+      "name": "공동교육과정 강사 수당",
+      "origin": "1-4) 강사 관리 및 수당 관련 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B2-08",
+      "group": "B2",
+      "name": "여름학기 공동교육과정 업무 전반",
+      "origin": "2. 여름학기 공동교육과정 업무 전반",
+      "note": ""
+    },
+    {
+      "id": "B3-01",
+      "group": "B3",
+      "name": "수업계획서 취합",
+      "origin": "1-1) 수업계획서 취합, 수강신청 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B3-02",
+      "group": "B3",
+      "name": "수강신청",
+      "origin": "1-1) 수업계획서 취합, 수강신청 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B3-03",
+      "group": "B3",
+      "name": "공동교육과정 교과서 구입",
+      "origin": "1-2) 교과서 및 재료구입 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B3-04",
+      "group": "B3",
+      "name": "공동교육과정 재료 구입",
+      "origin": "1-2) 교과서 및 재료구입 (공동교육과정)",
+      "note": ""
+    },
+    {
+      "id": "B3-05",
+      "group": "B3",
+      "name": "학생 출결관리",
+      "origin": "1-3) 학생출결관리 및 이수확인",
+      "note": ""
+    },
+    {
+      "id": "B3-06",
+      "group": "B3",
+      "name": "이수확인",
+      "origin": "1-3) 학생출결관리 및 이수확인",
+      "note": ""
+    },
+    {
+      "id": "B3-07",
+      "group": "B3",
+      "name": "생활기록부 자료 전송 관리",
+      "origin": "1-4) 자료 전송 관리 - 생활기록부",
+      "note": ""
+    },
+    {
+      "id": "B3-08",
+      "group": "B3",
+      "name": "겨울학기 공동교육과정 업무 전반",
+      "origin": "2. 겨울학기 공동교육과정 업무 전반",
+      "note": ""
+    },
+    {
+      "id": "C0-04",
+      "group": "C0",
+      "name": "학습공동체(교과개발·융합수업) 운영",
+      "origin": "5. 학습공동체(교과개발, 융합수업 등) 운영",
+      "note": ""
+    },
+    {
+      "id": "C0-05",
+      "group": "C0",
+      "name": "정보공시",
+      "origin": "6. 정보공시",
+      "note": ""
+    },
+    {
+      "id": "C1-01",
+      "group": "C1",
+      "name": "평가 계획 수립 (공동교육과정 포함)",
+      "origin": "1-1) 평가 계획 수립",
+      "note": ""
+    },
+    {
+      "id": "C1-02",
+      "group": "C1",
+      "name": "평가 실시·관리·운영",
+      "origin": "1-2) 평가 실시·관리·운영",
+      "note": ""
+    },
+    {
+      "id": "C1-03",
+      "group": "C1",
+      "name": "성적 결과 검토",
+      "origin": "1-3) 성적 결과 검토",
+      "note": ""
+    },
+    {
+      "id": "C1-04",
+      "group": "C1",
+      "name": "최소성취수준 관련 업무",
+      "origin": "2. 최소성취수준 관련 업무",
+      "note": ""
+    },
+    {
+      "id": "C1-05",
+      "group": "C1",
+      "name": "선행학습 관련 업무",
+      "origin": "3. 선행학습 관련 업무",
+      "note": ""
+    },
+    {
+      "id": "C1-06",
+      "group": "C1",
+      "name": "장학",
+      "origin": "4. 장학",
+      "note": ""
+    },
+    {
+      "id": "C2-01",
+      "group": "C2",
+      "name": "개인정보 보호 및 관리",
+      "origin": "1. 개인정보 보호 및 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-02",
+      "group": "C2",
+      "name": "사이버보안",
+      "origin": "2. 사이버보안, 정보윤리, 네트워크 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-03",
+      "group": "C2",
+      "name": "정보윤리",
+      "origin": "2. 사이버보안, 정보윤리, 네트워크 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-04",
+      "group": "C2",
+      "name": "네트워크 관리",
+      "origin": "2. 사이버보안, 정보윤리, 네트워크 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-05",
+      "group": "C2",
+      "name": "소프트웨어(SW) 구매 및 관리",
+      "origin": "3. 소프트웨어(SW), 기자재, 물품 시설 구매 및 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-06",
+      "group": "C2",
+      "name": "기자재 구매 및 관리",
+      "origin": "3. 소프트웨어(SW), 기자재, 물품 시설 구매 및 관리",
+      "note": "C2-08(방송·기자재)과 겹침 확인"
+    },
+    {
+      "id": "C2-07",
+      "group": "C2",
+      "name": "물품·시설 구매 및 관리",
+      "origin": "3. 소프트웨어(SW), 기자재, 물품 시설 구매 및 관리",
+      "note": ""
+    },
+    {
+      "id": "C2-08",
+      "group": "C2",
+      "name": "방송·기자재 관리 및 운영",
+      "origin": "4. 방송·기자재 관리 및 운영",
+      "note": ""
+    },
+    {
+      "id": "C2-12",
+      "group": "C2",
+      "name": "온라인 수업시스템 관리 및 지원(다채움, ZOOM)",
+      "origin": "7. 온라인 수업시스템 관리 및 지원(다채움, ZOOM)",
+      "note": ""
+    }
+  ],
+  "units": [
+    {
+      "id": "U01",
+      "group": "A1",
+      "name": "교육계획서·학교요람 작성",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A1-01",
+        "A1-02"
+      ]
+    },
+    {
+      "id": "U02",
+      "group": "A1",
+      "name": "학생생활기록부 운영·연수·관리",
+      "major": true,
+      "reason": "1, 2, 3",
+      "fragments": [
+        "A1-03"
+      ]
+    },
+    {
+      "id": "U04",
+      "group": "A1",
+      "name": "각종 교무자료 작성",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A1-06"
+      ]
+    },
+    {
+      "id": "U05",
+      "group": "A1",
+      "name": "교육통계",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A1-07"
+      ]
+    },
+    {
+      "id": "U06",
+      "group": "A1",
+      "name": "학생생활·안전·보건",
+      "major": false,
+      "reason": "1, 2",
+      "fragments": [
+        "A1-08",
+        "A1-09",
+        "A1-10"
+      ]
+    },
+    {
+      "id": "U07",
+      "group": "A2",
+      "name": "강사채용·관리·수당",
+      "major": true,
+      "reason": "2, 4",
+      "fragments": [
+        "A2-01",
+        "A2-02",
+        "A2-03",
+        "A2-04",
+        "A2-05"
+      ]
+    },
+    {
+      "id": "U09",
+      "group": "A2",
+      "name": "NEIS 시스템 관리·교강사 NEIS 등록",
+      "major": true,
+      "reason": "3, 4",
+      "fragments": [
+        "A2-06",
+        "A2-07"
+      ]
+    },
+    {
+      "id": "U10",
+      "group": "A2",
+      "name": "의무·자율연수 관리",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A2-08",
+        "A2-09"
+      ]
+    },
+    {
+      "id": "U12",
+      "group": "A3",
+      "name": "일과·시간표",
+      "major": true,
+      "reason": "3, 4",
+      "fragments": [
+        "A3-01",
+        "A3-02",
+        "A3-03",
+        "A3-04",
+        "A3-05",
+        "A3-06",
+        "A3-07"
+      ]
+    },
+    {
+      "id": "U15",
+      "group": "A3",
+      "name": "학교일지·학교현황 작성·월간 계획",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A3-08",
+        "A3-09",
+        "A3-10"
+      ]
+    },
+    {
+      "id": "U16",
+      "group": "A3",
+      "name": "관리교사관리",
+      "major": true,
+      "reason": "",
+      "fragments": [
+        "A3-11"
+      ]
+    },
+    {
+      "id": "U17",
+      "group": "A3",
+      "name": "독서·인성 교육",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "A3-12",
+        "A3-13"
+      ]
+    },
+    {
+      "id": "U18",
+      "group": "B1",
+      "name": "학교행사 주관·수업나눔",
+      "major": false,
+      "reason": "2, 4",
+      "fragments": [
+        "B1-01",
+        "B1-04"
+      ]
+    },
+    {
+      "id": "U19",
+      "group": "B1",
+      "name": "홍보·교육과정 설명회",
+      "major": true,
+      "reason": "1, 2",
+      "fragments": [
+        "B1-02",
+        "B1-03"
+      ]
+    },
+    {
+      "id": "U20",
+      "group": "B1",
+      "name": "대학 연계·과목 개발·과목 안내서",
+      "major": true,
+      "reason": "1, 4",
+      "fragments": [
+        "B1-05",
+        "B1-06",
+        "B1-07"
+      ]
+    },
+    {
+      "id": "U21",
+      "group": "B1",
+      "name": "홈페이지·홍보채널·전광판 관리",
+      "major": true,
+      "reason": "",
+      "fragments": [
+        "B1-08",
+        "B1-09",
+        "B1-10"
+      ]
+    },
+    {
+      "id": "U22",
+      "group": "B1",
+      "name": "교과서 관련 업무",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "B1-11"
+      ]
+    },
+    {
+      "id": "U24",
+      "group": "B2",
+      "name": "공동 교육과정Ⅰ",
+      "major": true,
+      "reason": "2, 4",
+      "fragments": [
+        "B2-01",
+        "B2-02",
+        "B2-03",
+        "B2-04",
+        "B2-05",
+        "B2-06",
+        "B2-07",
+        "B2-08"
+      ]
+    },
+    {
+      "id": "U29",
+      "group": "B3",
+      "name": "공동교육과정 Ⅱ",
+      "major": true,
+      "reason": "1, 4",
+      "fragments": [
+        "B3-01",
+        "B3-02",
+        "B3-03",
+        "B3-04",
+        "B3-05",
+        "B3-06",
+        "B3-07",
+        "B3-08"
+      ]
+    },
+    {
+      "id": "U33",
+      "group": "C0",
+      "name": "학습공동체 운영",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "C0-04"
+      ]
+    },
+    {
+      "id": "U34",
+      "group": "C0",
+      "name": "정보공시",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "C0-05"
+      ]
+    },
+    {
+      "id": "U35",
+      "group": "C1",
+      "name": "평가 계획·실시·성적 검토, 최소성취수준·선행학습",
+      "major": true,
+      "reason": "1, 2, 4",
+      "fragments": [
+        "C1-01",
+        "C1-02",
+        "C1-03",
+        "C1-04",
+        "C1-05"
+      ]
+    },
+    {
+      "id": "U37",
+      "group": "C1",
+      "name": "장학",
+      "major": false,
+      "reason": "",
+      "fragments": [
+        "C1-06"
+      ]
+    },
+    {
+      "id": "U38",
+      "group": "C2",
+      "name": "개인정보·사이버보안·정보윤리·네트워크",
+      "major": true,
+      "reason": "2, 3",
+      "fragments": [
+        "C2-01",
+        "C2-02",
+        "C2-03",
+        "C2-04"
+      ]
+    },
+    {
+      "id": "U39",
+      "group": "C2",
+      "name": "SW·기자재·물품 구매, 방송·온라인 수업시스템 관리",
+      "major": true,
+      "reason": "1, 2",
+      "fragments": [
+        "C2-05",
+        "C2-06",
+        "C2-07",
+        "C2-08",
+        "C2-12"
+      ]
+    }
+  ],
+  "bundles": [
+    {
+      "id": "K1",
+      "name": "공동교육과정Ⅰ",
+      "fragments": [
+        "B2-01",
+        "B2-02",
+        "B2-03",
+        "B2-04",
+        "B2-05",
+        "B2-06",
+        "B2-07",
+        "B2-08"
+      ]
+    },
+    {
+      "id": "K2",
+      "name": "공동교육과정Ⅱ",
+      "fragments": [
+        "B3-01",
+        "B3-02",
+        "B3-03",
+        "B3-04",
+        "B3-05",
+        "B3-06",
+        "B3-07",
+        "B3-08"
+      ]
+    },
+    {
+      "id": "K3",
+      "name": "강사 운영",
+      "fragments": [
+        "A2-01",
+        "A2-02",
+        "A2-03",
+        "A2-04",
+        "A2-05",
+        "B2-06",
+        "B2-07"
+      ]
+    },
+    {
+      "id": "K4",
+      "name": "시간표·수강 편성",
+      "fragments": [
+        "A3-02",
+        "A3-03"
+      ]
+    },
+    {
+      "id": "K5",
+      "name": "평가",
+      "fragments": [
+        "C1-01",
+        "C1-02",
+        "C1-03"
+      ]
+    },
+    {
+      "id": "K6",
+      "name": "홍보",
+      "fragments": [
+        "B1-02",
+        "B1-03",
+        "B1-04",
+        "B1-08",
+        "B1-09",
+        "B1-10"
+      ]
+    },
+    {
+      "id": "K7",
+      "name": "학교행사",
+      "fragments": [
+        "B1-01"
+      ]
+    }
+  ]
+};
+
+</script>
+<style>
+:root{
+  --bg:#eef1f5; --panel:#ffffff; --ink:#0f172a; --muted:#475569; --line:#cbd5e1; --line-soft:#e2e8f0;
+  --info:#334155; --info-soft:#e2e8f0; --info-tint:#f8fafc;
+  --major:#1e40af; --major-soft:#dbeafe; --major-tint:#eff6ff;
+  --other:#0f766e; --other-soft:#ccfbf1; --other-tint:#f0fdfa;
+  --review:#15803d; --review-soft:#dcfce7; --review-tint:#f0fdf4;
+  --ok:#15803d; --ok-soft:#dcfce7; --err:#b91c1c; --err-soft:#fee2e2; --warn-bg:#fef3c7; --warn-ink:#78350f;
+  --vac:#b45309; --vac-soft:#fef3c7;
+  --sec:var(--info); --sec-soft:var(--info-soft); --sec-tint:var(--info-tint);
+  --radius:12px;
+}
+body.sec-major{--sec:var(--major); --sec-soft:var(--major-soft); --sec-tint:var(--major-tint)}
+body.sec-other{--sec:var(--other); --sec-soft:var(--other-soft); --sec-tint:var(--other-tint)}
+body.sec-review{--sec:var(--review); --sec-soft:var(--review-soft); --sec-tint:var(--review-tint)}
+*{box-sizing:border-box}
+html{scroll-padding-top:130px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",system-ui,sans-serif;word-break:keep-all}
+button,input,textarea{font:inherit;color:inherit}
+.wrap{max-width:800px;margin:0 auto;padding:0 16px}
+
+/* 상단 */
+header.top{position:sticky;top:0;z-index:10;background:var(--panel);box-shadow:0 1px 0 var(--line),0 2px 8px rgba(15,23,42,.06)}
+.preview{background:var(--warn-bg);color:var(--warn-ink);font-size:13px;font-weight:600;padding:6px 16px;text-align:center}
+.top .wrap{padding-top:8px;padding-bottom:10px}
+.top-row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.top h1{flex:1;font-size:14.5px;margin:0;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.saved{flex:none;border:0;background:none;font-size:12.5px;color:var(--muted);cursor:pointer;padding:2px 4px;border-radius:6px}
+.saved:hover{background:var(--bg)}
+.saved .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);margin-right:5px;vertical-align:1px}
+.saved.ok .dot{background:var(--ok)} .saved.pending .dot{background:#f59e0b} .saved.err{color:var(--err);font-weight:700} .saved.err .dot{background:var(--err)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.step{border:0;background:var(--bg);border-radius:8px;padding:6px 8px;text-align:left;cursor:pointer;display:flex;gap:7px;align-items:center;min-width:0}
+.step:disabled{cursor:default;opacity:.7}
+.step .n{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:#fff;border:2px solid var(--line);color:var(--muted)}
+.step .t{display:flex;flex-direction:column;line-height:1.25;min-width:0}
+.step .t b{font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step .t small{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.step.cur{background:var(--sec-soft);opacity:1}
+.step.cur .n{background:var(--sec);border-color:var(--sec);color:#fff}
+.step.cur .t b{color:var(--sec)}
+.step.passed .n{background:var(--ok);border-color:var(--ok);color:#fff}
+.bar{height:6px;background:var(--line-soft);border-radius:99px;overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:var(--sec);transition:width .25s}
+
+main{padding-top:18px;padding-bottom:110px}
+
+/* 공통 상자 */
+.hero,.box{background:var(--panel);border-radius:var(--radius);padding:20px;margin-bottom:14px;border:1px solid var(--line-soft)}
+.hero h2{font-size:22px;line-height:1.4;margin:0 0 12px}
+.box h3{font-size:17px;margin:0 0 10px}
+.purpose{background:var(--major-tint);border-left:5px solid var(--major);border-radius:8px;padding:12px 14px;font-size:16px}
+.alert{background:#fff5f5;border:2px solid var(--err);border-radius:var(--radius);padding:14px 16px;margin-bottom:14px;color:var(--err)}
+.alert b.h{display:flex;align-items:center;gap:8px;font-size:17px;margin-bottom:4px}
+.alert b.h::before{content:"!";flex:none;width:24px;height:24px;border-radius:50%;background:var(--err);color:#fff;display:grid;place-items:center;font-size:15px}
+.alert p{margin:0;font-weight:600;font-size:15.5px}
+.alert.sm{padding:10px 14px}
+.alert.sm p{font-size:14.5px}
+
+/* 기초 정보 입력 */
+.form{display:grid;gap:14px}
+.field label{display:block;font-weight:700;margin-bottom:4px}
+.field input{width:100%;font-size:18px;padding:10px 12px;border:2px solid var(--line);border-radius:10px;background:#fff}
+.field input:focus{outline:none;border-color:var(--sec)}
+.field .help{font-size:13.5px;color:var(--muted);margin-top:4px}
+.field.pin input{max-width:180px;letter-spacing:.4em;font-family:Consolas,monospace}
+.who{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--ok-soft);border-radius:10px;padding:10px 14px;font-weight:600}
+.who .sp{flex:1}
+.linkbtn{border:0;background:none;color:var(--major);font-weight:700;cursor:pointer;text-decoration:underline;padding:0}
+.formerr{color:var(--err);font-weight:700;font-size:14.5px}
+.nojs{max-width:640px;margin:40px auto;padding:20px;background:#fee2e2;color:#b91c1c;font-weight:700;border-radius:12px}
+.lost{margin-top:6px;font-size:13.5px;color:#1e3a8a;background:var(--major-tint);border-radius:8px;padding:6px 10px;font-weight:600}
+
+.howto{margin:14px 0 0;padding:0;list-style:none;display:grid;gap:8px}
+.howto li{display:flex;gap:10px;align-items:flex-start}
+.howto .ic{flex:none;width:26px;height:26px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:13px;font-weight:700;margin-top:1px}
+.legend{display:grid;gap:8px}
+.legend .item{display:grid;grid-template-columns:160px 1fr;gap:10px;font-size:15px}
+.legend .item span{color:var(--muted)}
+.badge{display:inline-block;font-size:12px;font-weight:700;border-radius:99px;padding:2px 10px;margin-right:4px;vertical-align:1px}
+.badge.major{background:var(--major-soft);color:var(--major)}
+.badge.other{background:var(--other-soft);color:var(--other)}
+.badge.vac{background:var(--vac-soft);color:var(--vac)}
+.excl{font-size:14.5px;color:var(--muted)}
+.excl div{margin-bottom:4px}
+
+/* 단계 머리 */
+.sec-head{background:var(--sec);color:#fff;border-radius:var(--radius);padding:18px 20px;margin-bottom:16px}
+.sec-head .k{font-size:13px;font-weight:700;opacity:.85}
+.sec-head h2{margin:2px 0 6px;font-size:22px}
+.sec-head p{margin:0;font-size:15px;opacity:.95}
+.sec-head .crit{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px}
+.sec-head .crit span{background:rgba(255,255,255,.18);border-radius:99px;padding:2px 10px;font-size:13px}
+.grp{font-size:14px;font-weight:700;color:var(--muted);margin:22px 4px 8px;display:flex;align-items:center;gap:8px}
+.grp .dk{display:inline-block;width:12px;height:12px;border-radius:3px;background:var(--dc)}
+.grp .dn{color:var(--dc)}
+.dlegend{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;font-size:13px}
+.dlegend span{display:inline-flex;align-items:center;gap:5px;background:#fff;color:var(--ink);border-radius:99px;padding:2px 10px 2px 6px;font-weight:700}
+.dlegend i{width:12px;height:12px;border-radius:3px;background:var(--dc)}
+.grp::after{content:"";flex:1;height:1px;background:var(--line)}
+
+/* 업무 카드 */
+.card{background:var(--panel);border:2px solid transparent;border-radius:var(--radius);padding:16px 18px;margin-bottom:12px;box-shadow:0 1px 2px rgba(15,23,42,.06);transition:border-color .2s,box-shadow .2s}
+.card.complete{border-color:#86efac}
+.card.missing{border-color:var(--err);box-shadow:0 0 0 4px var(--err-soft)}
+.card.flash{box-shadow:0 0 0 4px #fde68a}
+/* 업무 제목: 큰 글씨 글상자 */
+.card{--dc:var(--sec);--dcs:var(--sec-soft);--dct:var(--sec-tint)}
+.card-h{display:flex;gap:12px;align-items:center;background:var(--dct);border:2px solid var(--dc);border-left-width:8px;border-radius:10px;padding:12px 14px}
+.num{flex:none;min-width:34px;height:34px;border-radius:8px;background:var(--dc);color:#fff;font-weight:800;display:grid;place-items:center;font-size:15px;padding:0 6px}
+.card.complete .num{background:var(--ok)}
+.card h3{font-size:21px;line-height:1.35;margin:0;flex:1;color:var(--ink);font-weight:800}
+.state{flex:none;font-size:13px;font-weight:700;color:#fff;background:var(--ok);border-radius:99px;padding:2px 10px;visibility:hidden}
+.card.complete .state{visibility:visible}
+/* 포함 업무: 색 글씨 글상자 */
+.frags{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 4px;background:#fff;border:1px solid var(--dcs);border-radius:10px;padding:10px 12px}
+.frags .fl{flex:none;font-size:13px;font-weight:800;color:#fff;background:var(--dc);border-radius:6px;padding:2px 8px;margin-right:2px}
+.frags .fi{font-size:14.5px;font-weight:700;color:var(--dc);background:var(--dcs);border:1px solid var(--dc);border-radius:6px;padding:3px 10px}
+.q{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line-soft)}
+.frags + .q{border-top:0;padding-top:0}
+.q-label{font-size:15.5px;font-weight:700}
+.q-desc{font-size:13.5px;color:var(--muted)}
+.scale{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+.scale label,.periods label{position:relative;display:block;cursor:pointer}
+.scale input,.periods input{position:absolute;opacity:0;pointer-events:none}
+.scale span{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:58px;border:2px solid var(--line);border-radius:10px;background:#fff;text-align:center;line-height:1.15;padding:4px 2px;transition:background .12s,border-color .12s,transform .08s}
+.scale span b{font-size:20px}
+.scale span small{font-size:12px;color:var(--muted);margin-top:2px}
+.scale label:hover span,.periods label:hover span{border-color:var(--sec);background:var(--sec-tint)}
+.scale input:checked + span{background:var(--sec);border-color:var(--sec);color:#fff;transform:translateY(-1px);box-shadow:0 3px 8px rgba(15,23,42,.18)}
+.scale input:checked + span small{color:#fff}
+.scale input:focus-visible + span,.periods input:focus-visible + span{outline:3px solid #f59e0b;outline-offset:2px}
+
+/* 시기 체크박스 */
+.periods{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin-top:8px}
+.periods span{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:58px;border:2px solid var(--line);border-radius:10px;background:#fff;text-align:center;line-height:1.2;padding:6px 2px;font-size:14px;font-weight:600}
+.periods span::before{content:"";width:16px;height:16px;border:2px solid var(--line);border-radius:4px;background:#fff}
+.periods span small{font-size:11px;font-weight:700;color:var(--vac)}
+.periods .vac span{background:#fffbeb;border-color:#fcd34d}
+.periods input:checked + span{background:var(--sec);border-color:var(--sec);color:#fff}
+.periods input:checked + span::before{content:"✓";border-color:#fff;background:#fff;color:var(--sec);font-size:12px;line-height:12px;text-align:center;font-weight:900}
+.periods input:checked + span small{color:#fde68a}
+.none{position:relative;display:inline-block;cursor:pointer;margin-top:8px}
+.none input{position:absolute;opacity:0;pointer-events:none}
+.none span{display:inline-flex;align-items:center;gap:8px;border:2px dashed var(--line);border-radius:10px;padding:6px 14px;font-size:14px;font-weight:600;color:var(--muted);background:#fff}
+.none span::before{content:"";width:16px;height:16px;border:2px solid var(--line);border-radius:4px}
+.none:hover span{border-color:var(--sec)}
+.none input:checked + span{border-style:solid;border-color:var(--sec);background:var(--sec);color:#fff}
+.none input:checked + span::before{content:"✓";border-color:#fff;background:#fff;color:var(--sec);font-size:12px;line-height:12px;text-align:center;font-weight:900}
+.none input:focus-visible + span{outline:3px solid #f59e0b;outline-offset:2px}
+.pscore{margin-top:6px;font-size:14px;color:var(--muted)}
+.pscore b{color:var(--sec);font-size:16px}
+
+/* 의견 */
+.cm-toggle{margin-top:14px;border:0;background:none;color:var(--sec);font-weight:700;font-size:14.5px;cursor:pointer;padding:4px 0}
+.cm-toggle:hover{text-decoration:underline}
+.comment{margin-top:12px}
+.comment label{font-size:14.5px;font-weight:700;display:block;margin-bottom:4px}
+.comment textarea{width:100%;min-height:76px;resize:vertical;border:2px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;font-size:15px}
+.comment textarea:focus{outline:none;border-color:var(--sec)}
+.count{font-size:12.5px;color:var(--muted);text-align:right}
+
+/* 제출 전 확인 */
+.rv-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.rv-sum div{background:var(--panel);border-radius:var(--radius);padding:12px 14px;border:1px solid var(--line-soft)}
+.rv-sum b{display:block;font-size:22px}
+.rv-sum span{font-size:13.5px;color:var(--muted)}
+.rv-sec{background:var(--panel);border-radius:var(--radius);margin-bottom:14px;border:1px solid var(--line-soft);overflow:hidden}
+.rv-sec > h3{margin:0;padding:12px 16px;font-size:16px;color:#fff}
+.rv-sec.major > h3{background:var(--major)} .rv-sec.other > h3{background:var(--other)}
+.rv{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:12px 16px;border-top:1px solid var(--line-soft)}
+.rv:first-of-type{border-top:0}
+.rv .nm{font-weight:700}
+.rv .vals{grid-column:1;display:flex;flex-wrap:wrap;gap:6px}
+.rv .vals span{font-size:13.5px;background:var(--bg);border-radius:6px;padding:2px 8px}
+.rv .vals span b{font-size:14.5px}
+.rv .cm{grid-column:1;font-size:14px;color:#334155;background:#fffbeb;border-radius:6px;padding:4px 8px}
+.rv .side{grid-row:1 / span 3;grid-column:2;display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.rv .score{font-size:13px;color:var(--muted);text-align:right}
+.rv .score b{display:block;font-size:18px;color:var(--ink)}
+.edit{border:1px solid var(--line);background:#fff;border-radius:8px;padding:4px 12px;font-size:14px;font-weight:700;cursor:pointer;color:var(--major)}
+.edit:hover{border-color:var(--major)}
+
+/* 하단 */
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:10;background:var(--panel);box-shadow:0 -1px 0 var(--line),0 -4px 12px rgba(15,23,42,.06)}
+.nav .wrap{display:flex;align-items:center;gap:10px;padding-top:10px;padding-bottom:10px}
+.nav .msg{flex:1;font-size:14px;color:var(--muted);line-height:1.35}
+.nav .msg.err{color:var(--err);font-weight:700}
+.btn{border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700;cursor:pointer;white-space:nowrap}
+.btn.primary{background:var(--sec);color:#fff}
+.btn.primary:hover{filter:brightness(1.1)}
+.btn.ghost{background:var(--bg);color:var(--ink)}
+.btn:disabled{opacity:.5;cursor:default}
+
+.done{text-align:center;padding:50px 20px;background:var(--panel);border-radius:var(--radius)}
+.done .mark{width:64px;height:64px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;font-size:34px;margin:0 auto 14px}
+.done h2{margin:0 0 8px;font-size:22px}
+
+@media (max-width:620px){
+  html{scroll-padding-top:150px}
+  .steps{gap:4px}
+  .step{flex-direction:column;align-items:flex-start;gap:2px;padding:5px 6px}
+  .step .t b{font-size:12.5px}
+  .step .t small{font-size:11px}
+  .legend .item{grid-template-columns:1fr;gap:0}
+  .scale{gap:4px}
+  .scale span{min-height:54px}
+  .scale span small{font-size:11px}
+  .periods{grid-template-columns:repeat(4,1fr)}
+  .card{padding:14px 12px}
+  .card h3{font-size:19px}
+  .card-h{padding:10px 10px;border-left-width:6px}
+  .frags .fi{font-size:14px}
+  .btn{padding:12px 14px}
+  .rv-sum b{font-size:19px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div id="previewBar" class="preview" hidden>미리보기 모드: 응답 전송 주소가 설정되지 않아 저장·제출되지 않습니다.</div>
+  <div class="wrap">
+    <div class="top-row"><h1 id="title">업무 곤란도 조사</h1><button type="button" class="saved" id="saved" hidden title="눌러서 지금 저장"></button></div>
+    <div class="steps" id="steps"></div>
+    <div class="bar"><i id="progBar"></i></div>
+  </div>
+</header>
+<main class="wrap" id="app"></main>
+<div class="nav" id="nav"><div class="wrap">
+  <button type="button" class="btn ghost" id="prevBtn">이전</button>
+  <div class="msg" id="msg"></div>
+  <button type="button" class="btn primary" id="nextBtn">다음</button>
+</div></div>
+
+<script>
+'use strict';
+const D = window.TASK_DATA;
+const S = Object.assign({
+  endpoint:'', intro:'', nameNotice:'', pinNote:'', pinLostNote:'', submitIntro:'', majorIntro:'', otherIntro:'',
+  scaleLabels:['매우 낮음','낮음','보통','높음','매우 높음'],
+  commentEnabled:true, commentLabel:'이 업무에 대한 의견 (선택)', commentPlaceholder:'', commentMaxLength:500, closingMessage:''
+}, D.survey || {});
+const KEY = 'duty-survey-v3';
+const ss = {   // 탭을 닫으면 지워지는 저장소(공용 PC에서 남지 않도록)
+  get(){ try { return JSON.parse(sessionStorage.getItem(KEY) || '{}') || {}; } catch { return {}; } },
+  set(v){ try { sessionStorage.setItem(KEY, JSON.stringify(v)); } catch {} },
+  del(){ try { sessionStorage.removeItem(KEY); } catch {} }
+};
+try { ['duty-survey-draft-v1','duty-survey-draft-v2','duty-survey-done-v1'].forEach(k => localStorage.removeItem(k)); } catch {}
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const frag = id => D.fragments.find(f => f.id === id);
+const units = D.units.filter(u => u.fragments.length);
+const SECTIONS = {
+  major: {key:'major', no:1, name:'주요 업무', units: units.filter(u => u.major), crits: D.criteria.filter(c => c.scope === 'major'), intro: S.majorIntro},
+  other: {key:'other', no:2, name:'기타 업무', units: units.filter(u => !u.major), crits: D.criteria.filter(c => c.scope === 'other'), intro: S.otherIntro}
+};
+const critsFor = u => u.major ? SECTIONS.major.crits : SECTIONS.other.crits;
+const preview = !S.endpoint;
+const maxLen = +S.commentMaxLength || 500;
+const STEPS = ['info','major','other','review'];
+
+/* ---------- 상태 ---------- */
+const st = ss.get();
+let who = st.who || null;                    // {name, pin, status}
+let A = st.A || {};
+let step = STEPS.includes(st.step) ? st.step : 'info';
+let saveState = who ? (st.saveState || 'ok') : 'idle', savedAt = st.savedAt || null, saveTimer = null, saving = false;
+const openComments = new Set();
+const persist = () => ss.set({who, A, step, saveState, savedAt});
+
+/* ---------- 점수 ---------- */
+const isPeriods = c => c.type === 'periods';
+const NONE = 'none';
+const isVac = p => p.kind === 'vacation';
+/** 시기 집중도: 학기 중 고른 시기 수 = 점수(1~5). 방학은 점수에 넣지 않고 따로 센다. */
+function periodScore(c, ids){
+  if (!Array.isArray(ids) || !ids.length) return null;
+  const n = c.periods.filter(p => !isVac(p) && ids.includes(p.id)).length;
+  return Math.min(5, Math.max(1, n));
+}
+const vacCount = (c, ids) => Array.isArray(ids) ? c.periods.filter(p => isVac(p) && ids.includes(p.id)).length : 0;
+function periodText(c, ids){
+  if (!Array.isArray(ids) || !ids.length) return '';
+  if (ids.includes(NONE)) return c.noneLabel || '몰리는 시기 없음';
+  return c.periods.filter(p => ids.includes(p.id)).map(p => p.name).join(', ');
+}
+function periodSummary(c, ids){
+  const sc = periodScore(c, ids);
+  if (sc == null) return '바쁜 시기를 고르거나, 없으면 아래 버튼을 눌러 주세요.';
+  if (ids.includes(NONE)) return `몰리는 시기 없음 → <b>1점</b>`;
+  const n = c.periods.filter(p => !isVac(p) && ids.includes(p.id)).length, v = vacCount(c, ids);
+  return `학기 중 ${n}개 → <b>${sc}점</b>${v ? ` · 방학 중 근무 ${v}회 <span class="badge vac">가산점 검토용</span>` : ''}`;
+}
+const scoreOf = (c, v) => isPeriods(c) ? periodScore(c, v) : (typeof v === 'number' ? v : null);
+const answered = (c, v) => isPeriods(c) ? Array.isArray(v) && v.length > 0 : (typeof v === 'number' && v >= 1 && v <= 5);
+const isComplete = u => critsFor(u).every(c => answered(c, (A[u.id] || {})[c.id]));
+const secDone = k => SECTIONS[k].units.filter(isComplete).length;
+const secComplete = k => secDone(k) === SECTIONS[k].units.length;
+function unitScore(u){
+  let w = 0, s = 0;
+  critsFor(u).forEach(c => { const v = scoreOf(c, (A[u.id]||{})[c.id]); if (v != null && c.weight > 0){ w += +c.weight; s += c.weight * v; } });
+  return w ? Math.round(s / w * 100) / 100 : null;
+}
+const canGo = k => k === 'info' || (who && (k === 'major' || (k === 'other' && secComplete('major')) || (k === 'review' && secComplete('major') && secComplete('other'))));
+if (!canGo(step)) step = who ? 'major' : 'info';
+
+/* ---------- 서버 ---------- */
+// Apps Script 주소(script.google.com)로 열었을 때는 구글 내장 호출을 쓴다(학교망에서 다른 주소가 막혀도 동작)
+const inGas = !!(window.google && window.google.script && window.google.script.run);
+async function api(action, body){
+  const text = JSON.stringify(Object.assign({action}, body));
+  let out;
+  if (inGas){
+    out = await new Promise((resolve, reject) => window.google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(e => reject(new Error((e && e.message) || '서버에 연결하지 못했습니다.')))
+      .surveyApi(text));
+  } else {
+    const res = await fetch(S.endpoint, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: text});
+    out = await res.json();
+  }
+  if (!out || !out.ok) throw new Error((out && out.error) || '요청을 처리하지 못했습니다.');
+  return out;
+}
+function changed(){
+  saveState = 'pending'; persist(); renderSaved();
+  clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 8000);
+}
+async function saveNow(){
+  clearTimeout(saveTimer);
+  if (!who || saveState === 'ok') return;
+  if (preview){ saveState = 'local'; persist(); renderSaved(); return; }
+  if (saving){ saveTimer = setTimeout(saveNow, 1500); return; }
+  saving = true; saveState = 'saving'; renderSaved();
+  try {
+    const out = await api('save', {name: who.name, pin: who.pin, draft: A});
+    savedAt = out.savedAt; if (saveState === 'saving') saveState = 'ok';
+  } catch (err) { saveState = 'error'; console.warn(err); }
+  saving = false; persist(); renderSaved();
+}
+window.addEventListener('beforeunload', e => {
+  if (who && !preview && saveState !== 'ok' && saveState !== 'idle'){
+    if (inGas){ try { window.google.script.run.surveyApi(JSON.stringify({action:'save', name: who.name, pin: who.pin, draft: A})); } catch {} return; }
+    try { fetch(S.endpoint, {method:'POST', keepalive:true, headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action:'save', name: who.name, pin: who.pin, draft: A})}); } catch {}
+  }
+});
+
+/* ---------- 화면 ---------- */
+function render(){
+  document.title = D.meta.title || '업무 곤란도 조사';
+  document.getElementById('title').textContent = D.meta.title || '업무 곤란도 조사';
+  document.getElementById('previewBar').hidden = !preview;
+  document.body.className = step === 'done' ? 'sec-review' : 'sec-' + step;
+  const app = document.getElementById('app');
+  document.getElementById('nav').hidden = step === 'done';
+  if (step === 'done') app.innerHTML = doneView();
+  else if (step === 'info') app.innerHTML = infoView();
+  else if (step === 'review') app.innerHTML = reviewView();
+  else { app.innerHTML = sectionView(SECTIONS[step]); SECTIONS[step].units.forEach(markCard); }
+  renderChrome(); renderSaved();
+}
+
+function renderSaved(){
+  const el = document.getElementById('saved');
+  el.hidden = !who || step === 'done';
+  const t = savedAt ? new Date(savedAt).toLocaleTimeString('ko-KR', {hour:'2-digit', minute:'2-digit'}) : '';
+  const map = {ok:['ok', t ? `저장됨 ${t}` : '자동 저장 켜짐'], pending:['pending','저장 대기'], saving:['pending','저장 중…'], error:['err','저장 실패 · 다시 시도'], local:['pending','미리보기: 서버 저장 안 됨'], idle:['','']};
+  const [cls, txt] = map[saveState] || map.idle;
+  el.className = 'saved ' + cls; el.innerHTML = `<span class="dot"></span>${esc(txt)}`;
+}
+
+function renderChrome(){
+  const m = SECTIONS.major, o = SECTIONS.other;
+  const items = [
+    {k:'info', b:'기초 정보', s: who ? '확인됨' : '이름 입력'},
+    {k:'major', b:'주요 업무', s:`${secDone('major')}/${m.units.length}`},
+    {k:'other', b:'기타 업무', s:`${secDone('other')}/${o.units.length}`},
+    {k:'review', b:'제출하기', s: who && who.status === 'submitted' ? '제출함' : '확인 후 제출'}
+  ];
+  document.getElementById('steps').innerHTML = items.map((x, i) => {
+    const passed = x.k !== step && ((x.k === 'info' && who) || (x.k === 'major' || x.k === 'other') && secComplete(x.k) || (x.k === 'review' && step === 'done'));
+    return `<button class="step ${x.k === step ? 'cur' : ''} ${passed ? 'passed' : ''}" data-step="${x.k}" ${canGo(x.k) && step !== 'done' ? '' : 'disabled'}>
+      <span class="n">${passed ? '✓' : i + 1}</span><span class="t"><b>${x.b}</b><small>${x.s}</small></span></button>`;
+  }).join('');
+  const total = units.length, done = units.filter(isComplete).length;
+  document.getElementById('progBar').style.width = (step === 'done' ? 100 : total ? done / total * 100 : 0) + '%';
+
+  const prev = document.getElementById('prevBtn'), next = document.getElementById('nextBtn'), msg = document.getElementById('msg');
+  prev.style.visibility = step === 'info' ? 'hidden' : 'visible';
+  next.disabled = false; msg.className = 'msg';
+  if (step === 'info'){ next.textContent = who ? '이어서 하기' : '확인하고 시작'; msg.textContent = `업무 ${total}개 · 약 15분`; }
+  else if (step === 'major'){ next.textContent = '다음: 기타 업무'; msg.textContent = `주요 업무 ${secDone('major')} / ${m.units.length} 완료`; }
+  else if (step === 'other'){ next.textContent = '다음: 제출하기'; msg.textContent = `기타 업무 ${secDone('other')} / ${o.units.length} 완료`; }
+  else if (step === 'review'){ next.textContent = '설문 결과 제출'; msg.textContent = '내용을 확인한 뒤 제출해 주세요.'; }
+}
+
+function infoView(){
+  const m = SECTIONS.major, o = SECTIONS.other;
+  const pc = D.criteria.find(isPeriods);
+  const form = who
+    ? `<div class="who"><span>✓ <b>${esc(who.name)}</b> 선생님으로 진행 중입니다.</span><span class="sp"></span><button class="linkbtn" id="switchWho">다른 이름으로 시작</button></div>`
+    : `<div class="form">
+        <div class="field"><label for="fName">이름</label><input id="fName" autocomplete="off" maxlength="20" placeholder="예: 홍길동">
+          <div class="help">같은 이름의 선생님이 있다면 이름 뒤에 교과를 붙여 주세요. 예: 김민수수학</div></div>
+        <div class="field pin"><label for="fPin">비밀번호 (숫자 4자리)</label><input id="fPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="••••">
+          <div class="help">${esc(S.pinNote)}</div>
+          ${S.pinLostNote ? `<div class="lost">🔑 ${esc(S.pinLostNote)}</div>` : ''}</div>
+        <div class="formerr" id="formErr"></div>
+      </div>`;
+  return `<section class="hero">
+      <h2>${esc(D.meta.title)}</h2>
+      <div class="purpose">${esc(S.intro)}</div>
+    </section>
+    <section class="alert"><b class="h">이름은 중복 제출 방지에만 사용합니다</b><p>${esc(S.nameNotice)}</p></section>
+    <section class="box"><h3>기초 정보</h3>${form}</section>
+    <section class="box"><h3>진행 방법</h3>
+      <ul class="howto" style="margin:0">
+        <li><span class="ic">1</span><span><span class="badge major">주요 업무</span> ${m.units.length}개를 먼저 평가합니다. 업무마다 ${m.crits.length}개 항목에 답합니다.</span></li>
+        <li><span class="ic">2</span><span>모두 마치면 <span class="badge other">기타 업무</span> ${o.units.length}개로 넘어갑니다. '${esc(o.crits.map(c=>c.name).join(', '))}' 한 항목만 고릅니다.</span></li>
+        <li><span class="ic">3</span><span>마지막 <b>제출하기</b> 단계에서 입력한 내용을 확인하고 제출합니다.</span></li>
+        <li><span class="ic">4</span><span>답하는 동안 자동으로 중간 저장됩니다. 나중에 같은 이름과 비밀번호로 들어오면 이어서 할 수 있습니다.</span></li>
+      </ul></section>
+    <section class="box"><h3>평가 항목</h3><div class="legend">
+      ${D.criteria.map(c => `<div class="item"><b><span class="badge ${c.scope}">${c.scope==='major'?'주요':'기타'}</span>${esc(c.name)}</b><span>${esc(c.desc)}</span></div>`).join('')}
+    </div>
+    ${pc ? `<p class="excl" style="margin:10px 0 0"><b>${esc(pc.name)}</b>는 바쁜 시기를 모두 고르는 방식입니다. 학기 중 고른 시기 수가 점수(최대 5점)가 되고, ${pc.periods.filter(isVac).map(p=>`<span class="badge vac">${esc(p.name)}</span>`).join(' ')}은 점수와 따로 '방학 중 근무'로 기록되어 가산점 검토에 쓰입니다.</p>` : ''}
+    </section>
+    <section class="box"><h3>점수 기준</h3><div class="legend">
+      ${S.scaleLabels.map((l,i)=>`<div class="item"><b>${i+1}점</b><span>${esc(l)}</span></div>`).join('')}
+    </div></section>
+    ${D.excluded.length ? `<section class="box"><h3>곤란도를 측정하지 않는 직책</h3><div class="excl">${D.excluded.map(e=>`<div>· <b>${esc(e.dept)} ${esc(e.role)}</b>: ${esc(e.surveyNote)}</div>`).join('')}</div></section>` : ''}`;
+}
+
+/* 부서별 글상자 색: 단계 색(파랑·청록)과 겹치지 않는 주황·보라·자주 계열 */
+const DEPT_PALETTE = [
+  {dc:'#c2410c', dcs:'#ffedd5', dct:'#fff7ed'},
+  {dc:'#6d28d9', dcs:'#ede9fe', dct:'#f5f3ff'},
+  {dc:'#be185d', dcs:'#fce7f3', dct:'#fdf2f8'},
+  {dc:'#4d7c0f', dcs:'#ecfccb', dct:'#f7fee7'},
+  {dc:'#475569', dcs:'#e2e8f0', dct:'#f8fafc'}
+];
+const deptName = d => String(d || '').replace(/\(.*\)/, '').trim();
+const DEPT_LIST = [...new Set(D.groups.map(g => deptName(g.dept)))];
+function deptStyle(groupCode){
+  const g = D.groups.find(x => x.code === groupCode);
+  const p = DEPT_PALETTE[Math.max(0, DEPT_LIST.indexOf(deptName(g && g.dept))) % DEPT_PALETTE.length];
+  return `--dc:${p.dc};--dcs:${p.dcs};--dct:${p.dct}`;
+}
+
+function sectionView(sec){
+  let n = 0;
+  const body = D.groups.map(g => {
+    const us = sec.units.filter(u => u.group === g.code);
+    if (!us.length) return '';
+    return `<div class="grp" style="${deptStyle(g.code)}"><span class="dk"></span><span class="dn">${esc(g.dept)}</span> · ${esc(g.role)}</div>` + us.map(u => unitCard(u, ++n, sec)).join('');
+  }).join('');
+  const shown = DEPT_LIST.filter(d => sec.units.some(u => deptName(D.groups.find(g => g.code === u.group)?.dept) === d));
+  return `<section class="sec-head">
+      <div class="k">${sec.no}단계 / 2단계 평가</div>
+      <h2>${sec.name} ${sec.units.length}개</h2>
+      <p>${esc(sec.intro)}</p>
+      <div class="crit">${sec.crits.map(c => `<span>${esc(c.name)}</span>`).join('')}</div>
+      <div class="dlegend">${shown.map(d => `<span style="${deptStyle(D.groups.find(g => deptName(g.dept) === d).code)}"><i></i>${esc(d)}</span>`).join('')}</div>
+    </section>${body}`;
+}
+
+function questionHtml(u, c, multi){
+  const a = A[u.id] || {}, name = `${u.id}|${c.id}`;
+  const head = multi || c.desc ? `<div class="q-label">${esc(c.name)}</div><div class="q-desc">${esc(c.desc)}</div>` : '';
+  if (isPeriods(c)){
+    const sel = Array.isArray(a[c.id]) ? a[c.id] : [];
+    return `<div class="q" role="group" aria-label="${esc(u.name)} - ${esc(c.name)}">${head}
+      <div class="periods">${c.periods.map(p => `<label class="${isVac(p) ? 'vac' : ''}"><input type="checkbox" data-u="${esc(u.id)}" data-c="${esc(c.id)}" value="${esc(p.id)}" ${sel.includes(p.id)?'checked':''}><span>${esc(p.name)}${isVac(p) ? '<small>방학</small>' : ''}</span></label>`).join('')}</div>
+      <label class="none"><input type="checkbox" data-u="${esc(u.id)}" data-c="${esc(c.id)}" value="${NONE}" ${sel.includes(NONE)?'checked':''}><span>${esc(c.noneLabel || '특별히 몰리는 시기 없음')}</span></label>
+      <div class="pscore" id="ps-${esc(u.id)}-${esc(c.id)}">${periodSummary(c, sel)}</div></div>`;
+  }
+  return `<div class="q" role="radiogroup" aria-label="${esc(u.name)} - ${esc(c.name)}">${head}
+    <div class="scale">${S.scaleLabels.map((l, i) => `<label><input type="radio" name="${esc(name)}" value="${i+1}" ${a[c.id]===i+1?'checked':''}><span><b>${i+1}</b><small>${esc(l)}</small></span></label>`).join('')}</div></div>`;
+}
+
+function unitCard(u, n, sec){
+  const a = A[u.id] || {};
+  const qs = sec.crits.map(c => questionHtml(u, c, sec.crits.length > 1)).join('');
+  let comment = '';
+  if (S.commentEnabled){
+    const open = openComments.has(u.id) || (a.comment || '').length > 0;
+    comment = open ? `<div class="comment">
+        <label for="cm-${esc(u.id)}">${esc(S.commentLabel)}</label>
+        <textarea id="cm-${esc(u.id)}" data-unit="${esc(u.id)}" maxlength="${maxLen}" placeholder="${esc(S.commentPlaceholder)}">${esc(a.comment || '')}</textarea>
+        <div class="count"><span>${(a.comment||'').length}</span> / ${maxLen}자</div></div>`
+      : `<button class="cm-toggle" data-open="${esc(u.id)}">+ 의견 남기기 (선택)</button>`;
+  }
+  return `<section class="card" id="card-${esc(u.id)}" data-n="${n}" style="${deptStyle(u.group)}">
+    <div class="card-h"><span class="num">${n}</span><h3>${esc(u.name)}</h3><span class="state">✓ 완료</span></div>
+    <div class="frags"><span class="fl">포함 업무</span>${u.fragments.map(id => `<span class="fi">${esc(frag(id)?.name || id)}</span>`).join('')}</div>
+    ${qs}${comment}</section>`;
+}
+
+function markCard(u){
+  const el = document.getElementById('card-' + u.id); if (!el) return;
+  const ok = isComplete(u);
+  el.classList.toggle('complete', ok);
+  if (ok) el.classList.remove('missing');
+}
+
+function reviewView(){
+  const comments = units.filter(u => (A[u.id]||{}).comment).length;
+  const block = sec => `<section class="rv-sec ${sec.key}"><h3>${sec.name} ${sec.units.length}개</h3>${sec.units.map(u => {
+      const a = A[u.id] || {};
+      const vals = sec.crits.map(c => {
+        const v = a[c.id];
+        if (isPeriods(c)) return `<span>${esc(c.name)} <b>${periodScore(c, v) ?? '-'}</b>점 (${esc(periodText(c, v) || '선택 없음')})</span>`;
+        return `<span>${esc(c.name)} <b>${v ?? '-'}</b>점</span>`;
+      }).join('');
+      const us = unitScore(u);
+      return `<div class="rv"><div class="nm">${esc(u.name)}</div>
+        <div class="side"><div class="score">곤란도<b>${us ?? '-'}</b></div><button class="edit" data-edit="${esc(u.id)}">수정</button></div>
+        <div class="vals">${vals}</div>
+        ${a.comment ? `<div class="cm">의견: ${esc(a.comment)}</div>` : ''}</div>`;
+    }).join('')}</section>`;
+  return `<section class="sec-head">
+      <div class="k">마지막 단계</div>
+      <h2>입력한 내용 확인 후 제출</h2>
+      <p>${esc(S.submitIntro)}</p>
+    </section>
+    ${who && who.status === 'submitted' ? `<section class="alert sm" style="border-color:var(--major);color:var(--major);background:var(--major-tint)"><p>이미 제출한 응답이 있습니다. 다시 제출하면 이전 응답을 대신합니다.</p></section>` : ''}
+    <div class="rv-sum">
+      <div><b>${secDone('major')} / ${SECTIONS.major.units.length}</b><span>주요 업무</span></div>
+      <div><b>${secDone('other')} / ${SECTIONS.other.units.length}</b><span>기타 업무</span></div>
+      <div><b>${comments}</b><span>남긴 의견</span></div>
+    </div>
+    ${block(SECTIONS.major)}${block(SECTIONS.other)}
+    <section class="alert sm"><p>제출한 결과에는 이름이 반영되지 않습니다. 이름은 중복 제출 방지와 응답 불러오기에만 쓰입니다.</p></section>`;
+}
+
+function doneView(){
+  return `<section class="done"><div class="mark">✓</div><h2>제출했습니다</h2><p>${esc(S.closingMessage || '응답해 주셔서 감사합니다.')}</p>
+    <p class="excl">고칠 내용이 생기면 같은 이름과 비밀번호로 다시 들어와 수정한 뒤 제출하세요. 이전 응답을 대신합니다.</p>
+    <button class="btn ghost" id="restart" style="margin-top:10px">처음 화면으로</button></section>`;
+}
+
+/* ---------- 이동 ---------- */
+function go(to, focusUnit){
+  if (who) saveNow();
+  step = to; persist(); render();
+  if (focusUnit){
+    const el = document.getElementById('card-' + focusUnit);
+    if (el){ el.scrollIntoView({block:'start'}); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
+  } else window.scrollTo(0, 0);
+}
+function showMissing(sec){
+  const missing = sec.units.filter(u => !isComplete(u));
+  if (!missing.length) return false;
+  if (step !== sec.key) go(sec.key);
+  missing.forEach(u => document.getElementById('card-' + u.id)?.classList.add('missing'));
+  const msg = document.getElementById('msg');
+  msg.className = 'msg err';
+  msg.textContent = `아직 답하지 않은 ${sec.name}가 ${missing.length}개 있습니다.`;
+  document.getElementById('card-' + missing[0].id).scrollIntoView({behavior:'smooth', block:'start'});
+  return true;
+}
+
+async function login(){
+  const name = (document.getElementById('fName').value || '').trim();
+  const pin = (document.getElementById('fPin').value || '').trim();
+  const err = document.getElementById('formErr');
+  if (name.replace(/\s+/g,'').length < 2) { err.textContent = '이름을 2자 이상 입력해 주세요.'; return; }
+  if (!/^\d{4}$/.test(pin)) { err.textContent = '비밀번호는 숫자 4자리로 입력해 주세요.'; return; }
+  const btn = document.getElementById('nextBtn'); btn.disabled = true; btn.textContent = '확인 중…'; err.textContent = '';
+  try {
+    let out = {status:'new', draft:null, savedAt:null};
+    if (!preview) out = await api('login', {name, pin});
+    who = {name, pin, status: out.status};
+    let note = '';
+    if (out.draft && Object.keys(out.draft).length){
+      A = out.draft; savedAt = out.savedAt; saveState = 'ok';
+      note = out.status === 'submitted' ? '제출한 응답을 불러왔습니다.' : '저장해 둔 응답을 불러왔습니다.';
+    } else { A = {}; saveState = 'ok'; savedAt = out.savedAt; }
+    persist();
+    const target = out.status === 'submitted' && canGo('review') ? 'review' : (secComplete('major') ? (secComplete('other') ? 'review' : 'other') : 'major');
+    go(target);
+    if (note){ const m = document.getElementById('msg'); m.textContent = note + ' ' + m.textContent; }
+  } catch (e) {
+    btn.disabled = false; btn.textContent = '확인하고 시작';
+    const m = e.message || '확인하지 못했습니다. 인터넷 연결을 확인해 주세요.';
+    // 비밀번호가 틀렸거나 잠긴 경우 분실 안내를 함께 보여 준다
+    err.innerHTML = esc(m) + (/비밀번호/.test(m) && S.pinLostNote ? `<div class="lost" style="margin-top:6px">🔑 ${esc(S.pinLostNote)}</div>` : '');
+  }
+}
+
+document.getElementById('nextBtn').addEventListener('click', () => {
+  if (step === 'info') return who ? go(secComplete('major') ? (secComplete('other') ? 'review' : 'other') : 'major') : login();
+  if (step === 'major'){ if (!showMissing(SECTIONS.major)) go('other'); return; }
+  if (step === 'other'){ if (!showMissing(SECTIONS.other)) go('review'); return; }
+  if (step === 'review'){
+    if (showMissing(SECTIONS.major) || showMissing(SECTIONS.other)) return;
+    if (confirm('입력한 내용으로 설문 결과를 제출할까요?')) submit();
+  }
+});
+document.getElementById('prevBtn').addEventListener('click', () => go(STEPS[Math.max(0, STEPS.indexOf(step) - 1)]));
+document.getElementById('steps').addEventListener('click', e => {
+  const b = e.target.closest('[data-step]'); if (b && !b.disabled && b.dataset.step !== step) go(b.dataset.step);
+});
+document.getElementById('saved').addEventListener('click', () => { if (saveState !== 'ok') { saveState = saveState === 'error' ? 'pending' : saveState; saveNow(); } });
+
+document.addEventListener('change', e => {
+  const el = e.target;
+  if (el.type === 'radio'){
+    const [uid, cid] = el.name.split('|');
+    (A[uid] = A[uid] || {})[cid] = +el.value;
+    markCard(units.find(u => u.id === uid)); renderChrome(); changed();
+  } else if (el.type === 'checkbox' && el.dataset.u){
+    const uid = el.dataset.u, cid = el.dataset.c, c = D.criteria.find(x => x.id === cid);
+    const card = document.getElementById('card-' + uid);
+    const boxes = [...card.querySelectorAll(`input[type=checkbox][data-c="${cid}"]`)];
+    // '몰리는 시기 없음'과 시기 선택은 함께 고를 수 없다
+    if (el.checked) boxes.forEach(b => {
+      const clash = el.value === NONE ? b.value !== NONE : b.value === NONE;
+      if (b !== el && clash) b.checked = false;
+    });
+    const sel = boxes.filter(b => b.checked).map(b => b.value);
+    const val = sel.includes(NONE) ? [NONE] : c.periods.map(p => p.id).filter(id => sel.includes(id));
+    A[uid] = A[uid] || {};
+    if (val.length) A[uid][cid] = val; else delete A[uid][cid];
+    document.getElementById(`ps-${uid}-${cid}`).innerHTML = periodSummary(c, val);
+    markCard(units.find(u => u.id === uid)); renderChrome(); changed();
+  }
+});
+document.addEventListener('input', e => {
+  const el = e.target;
+  if (el.dataset.unit){
+    (A[el.dataset.unit] = A[el.dataset.unit] || {}).comment = el.value;
+    el.parentElement.querySelector('.count span').textContent = el.value.length;
+    changed();
+  }
+  if (el.id === 'fPin') el.value = el.value.replace(/\D/g, '').slice(0, 4);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.target.id === 'fName' || e.target.id === 'fPin')) document.getElementById('nextBtn').click(); });
+document.addEventListener('click', e => {
+  const open = e.target.closest('[data-open]');
+  if (open){
+    const id = open.dataset.open; openComments.add(id);
+    const card = document.getElementById('card-' + id);
+    const u = units.find(x => x.id === id), sec = u.major ? SECTIONS.major : SECTIONS.other;
+    card.outerHTML = unitCard(u, card.dataset.n, sec); markCard(u);
+    document.getElementById('cm-' + id)?.focus();
+    return;
+  }
+  const ed = e.target.closest('[data-edit]');
+  if (ed){ const u = units.find(x => x.id === ed.dataset.edit); go(u.major ? 'major' : 'other', u.id); return; }
+  if (e.target.id === 'switchWho'){
+    if (saveState !== 'ok' && !confirm('저장되지 않은 내용이 있습니다. 그래도 다른 이름으로 시작할까요?')) return;
+    who = null; A = {}; saveState = 'idle'; savedAt = null; ss.del(); step = 'info'; render(); return;
+  }
+  if (e.target.id === 'restart'){ who = null; A = {}; saveState = 'idle'; savedAt = null; ss.del(); step = 'info'; render(); window.scrollTo(0,0); }
+});
+
+/* ---------- 제출 ---------- */
+async function submit(){
+  const msg = document.getElementById('msg'), btn = document.getElementById('nextBtn');
+  const payload = {
+    name: who.name, pin: who.pin, survey: D.meta.title, version: D.meta.updated, draft: A,
+    criteria: D.criteria.map(c => ({id: c.id, name: c.name, weight: c.weight, scope: c.scope})),
+    answers: units.map(u => {
+      const a = A[u.id] || {}, scores = {}, detail = {}, vacation = {};
+      critsFor(u).forEach(c => {
+        scores[c.id] = scoreOf(c, a[c.id]);
+        if (isPeriods(c)){ detail[c.id] = periodText(c, a[c.id]).split(', ').filter(Boolean); vacation[c.id] = vacCount(c, a[c.id]); }
+      });
+      return {unit: u.id, name: u.name, major: !!u.major, scores, detail, vacation, comment: S.commentEnabled ? (a.comment || '').trim() : ''};
+    })
+  };
+  if (preview){
+    msg.className = 'msg';
+    msg.textContent = `미리보기 모드라 전송하지 않았습니다. (업무 ${payload.answers.length}개, 의견 ${payload.answers.filter(r => r.comment).length}개)`;
+    console.log('survey payload', payload);
+    return;
+  }
+  btn.disabled = true; btn.textContent = '보내는 중…';
+  try {
+    await api('submit', payload);
+    clearTimeout(saveTimer);
+    who.status = 'submitted'; saveState = 'ok'; savedAt = new Date().toISOString();
+    ss.del();
+    step = 'done'; render(); window.scrollTo(0, 0);
+  } catch (err) {
+    btn.disabled = false; btn.textContent = '설문 결과 제출';
+    msg.className = 'msg err';
+    msg.textContent = '제출하지 못했습니다. ' + (err && err.message ? err.message : '인터넷 연결을 확인하고 다시 눌러 주세요.') + ' 입력한 내용은 그대로 남아 있습니다.';
+  }
+}
+
+render();
+window.__surveyReady = true;
+</script>
+<noscript><div class="nojs">자바스크립트가 꺼져 있어 설문을 열 수 없습니다. 브라우저 설정에서 자바스크립트를 켜 주세요.</div></noscript>
+<script>
+/* 구형 브라우저(인터넷 익스플로러 등)에서는 위 설문 코드가 실행되지 않아 흰 화면이 된다. 그때 안내를 보여 준다(옛 문법만 사용). */
+if (!window.__surveyReady) {
+  document.body.innerHTML = "<div style=\"max-width:640px;margin:40px auto;padding:24px;background:#fff;border:2px solid #b91c1c;border-radius:12px;font:16px/1.7 Malgun Gothic,sans-serif;color:#0f172a\">"
+    + "<h2 style=\"color:#b91c1c;margin-top:0\">이 브라우저에서는 설문이 열리지 않습니다</h2>"
+    + "<p>인터넷 익스플로러나 오래된 브라우저는 지원하지 않습니다. <b>크롬, 엣지, 웨일</b> 최신 버전으로 아래 주소를 열어 주세요.</p>"
+    + "<p style=\"background:#eef1f5;padding:10px;border-radius:8px;word-break:break-all\">https://script.google.com/macros/s/AKfycbzpJxflz5rinDMMqnQyUhtV_A3rLJ4cE85gEuKtV_-q8tv-Nazcb5_DwIQv4ZQDrw/exec</p>"
+    + "<p></p></div>";
+}
+</script>
+</body>
+</html>

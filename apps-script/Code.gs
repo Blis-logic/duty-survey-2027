@@ -64,9 +64,15 @@ function adminKey_() {
   return k;
 }
 
-/** 주소 확인용 */
-function doGet() {
-  return json_({ ok: true, message: '업무 곤란도 조사 응답을 받고 있습니다.' });
+/**
+ * 주소를 열면 설문 화면을 보여 준다(학교망에서 github.io가 막혀도 쓸 수 있도록).
+ *   ?ping=1 : 연결 확인용 JSON
+ */
+function doGet(e) {
+  if (e && e.parameter && e.parameter.ping) return json_({ ok: true, message: '업무 곤란도 조사 응답을 받고 있습니다.' });
+  return HtmlService.createHtmlOutputFromFile('Survey')
+    .setTitle('2027학년도 업무분장 편성을 위한 업무 곤란도 조사')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
 /**
@@ -79,16 +85,26 @@ function doGet() {
  *            answers[i] = {unit, name, major, scores:{항목ID: 1~5}, detail:{항목ID: [선택한 시기 이름]}, comment}
  */
 function doPost(e) {
+  return json_(handle_((e && e.postData && e.postData.contents) || '{}'));
+}
+
+/** Apps Script에서 띄운 설문 화면이 google.script.run 으로 부르는 함수(같은 처리, 결과를 객체로 돌려줌) */
+function surveyApi(text) {
+  return handle_(String(text || '{}'));
+}
+
+/** 모든 요청의 공통 처리. 항상 {ok: …} 객체를 돌려준다. */
+function handle_(text) {
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(20000);
-    var p = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var p = JSON.parse(text);
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var action = String(p.action || '');
     if (action === 'admin' || action === 'resetPin') {
       if (!p.key || String(p.key) !== adminKey_()) throw new Error('관리자 키가 맞지 않습니다.');
-      if (action === 'admin') return json_(adminData_(ss));
-      return json_(resetPinByName_(ss, p.name));
+      if (action === 'admin') return adminData_(ss);
+      return resetPinByName_(ss, p.name);
     }
     if (['login', 'save', 'submit'].indexOf(action) < 0) throw new Error('알 수 없는 요청입니다. 설문 페이지를 새로 고쳐 주세요.');
 
@@ -96,7 +112,7 @@ function doPost(e) {
     var rec = who.rec, now = new Date();
 
     if (action === 'login') {
-      return json_({ ok: true, status: rec[P.subId] ? 'submitted' : (rec[P.data] ? 'draft' : 'new'),
+      return ({ ok: true, status: rec[P.subId] ? 'submitted' : (rec[P.data] ? 'draft' : 'new'),
         draft: rec[P.data] ? JSON.parse(rec[P.data]) : null, savedAt: rec[P.saved] ? new Date(rec[P.saved]).toISOString() : null });
     }
 
@@ -105,7 +121,7 @@ function doPost(e) {
       rec[P.data] = draft; rec[P.saved] = now;
       if (!rec[P.subId]) rec[P.status] = '작성 중';
       writePerson_(who);
-      return json_({ ok: true, savedAt: now.toISOString() });
+      return { ok: true, savedAt: now.toISOString() };
     }
 
     // submit
@@ -137,9 +153,9 @@ function doPost(e) {
     rec[P.status] = '제출 완료'; rec[P.subId] = id; rec[P.saved] = now; rec[P.data] = saved;
     writePerson_(who);
     updateSummary();
-    return json_({ ok: true, replaced: replaced });
+    return { ok: true, replaced: replaced };
   } catch (err) {
-    return json_({ ok: false, error: String(err && err.message || err) });
+    return { ok: false, error: String(err && err.message || err) };
   } finally {
     try { lock.releaseLock(); } catch (ignore) {}
   }

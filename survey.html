@@ -312,10 +312,21 @@ const canGo = k => k === 'info' || (who && (k === 'major' || (k === 'other' && s
 if (!canGo(step)) step = who ? 'major' : 'info';
 
 /* ---------- 서버 ---------- */
+// Apps Script 주소(script.google.com)로 열었을 때는 구글 내장 호출을 쓴다(학교망에서 다른 주소가 막혀도 동작)
+const inGas = !!(window.google && window.google.script && window.google.script.run);
 async function api(action, body){
-  const res = await fetch(S.endpoint, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify(Object.assign({action}, body))});
-  const out = await res.json();
-  if (!out.ok) throw new Error(out.error || '요청을 처리하지 못했습니다.');
+  const text = JSON.stringify(Object.assign({action}, body));
+  let out;
+  if (inGas){
+    out = await new Promise((resolve, reject) => window.google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(e => reject(new Error((e && e.message) || '서버에 연결하지 못했습니다.')))
+      .surveyApi(text));
+  } else {
+    const res = await fetch(S.endpoint, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: text});
+    out = await res.json();
+  }
+  if (!out || !out.ok) throw new Error((out && out.error) || '요청을 처리하지 못했습니다.');
   return out;
 }
 function changed(){
@@ -336,6 +347,7 @@ async function saveNow(){
 }
 window.addEventListener('beforeunload', e => {
   if (who && !preview && saveState !== 'ok' && saveState !== 'idle'){
+    if (inGas){ try { window.google.script.run.surveyApi(JSON.stringify({action:'save', name: who.name, pin: who.pin, draft: A})); } catch {} return; }
     try { fetch(S.endpoint, {method:'POST', keepalive:true, headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({action:'save', name: who.name, pin: who.pin, draft: A})}); } catch {}
   }
 });
