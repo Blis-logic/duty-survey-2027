@@ -267,6 +267,57 @@ table.ovt td.ovc small{color:var(--muted)}
 table.ovt .flag{display:inline-block;margin-top:3px;font-size:11px;font-weight:800;color:#9a3412}
 #tip{position:fixed;z-index:100;display:none;max-width:320px;background:#0f172a;color:#fff;font-size:12.5px;line-height:1.45;padding:7px 10px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none}
 [data-tip]{cursor:default}
+/* ---- v5 대시보드: 부담 수준 색·배치·접근성 (애니메이션 없음) ---- */
+body{background:#f5f7fa}
+header{box-shadow:none;border-bottom:1px solid #e3e7ee}
+nav button{font-size:15px;padding:11px 16px}
+:focus-visible{outline:3px solid #2a78d6;outline-offset:2px;border-radius:6px}
+.toolbar{margin-bottom:16px}
+.seg.big button{padding:10px 20px;font-size:15px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:12px;margin-bottom:18px}
+.kpi{display:flex;flex-direction:column;gap:2px;text-align:left;background:#fff;border:1px solid #e3e7ee;border-radius:14px;padding:14px 16px;font:inherit;color:inherit}
+.kpi .kl{font-size:13px;font-weight:700;color:#475569;display:flex;align-items:center;gap:6px}
+.kpi b{font-size:30px;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:#0f172a}
+.kpi b small{font-size:14px;font-weight:600;color:#64748b;margin-left:2px}
+.kpi .ks{font-size:12px;color:#64748b}
+.kpi.lv{cursor:pointer;border-left:6px solid var(--lb);background:linear-gradient(90deg,var(--lbg),#fff 85%)}
+.kpi.lv .kl{color:var(--lfg)}
+.kpi.lv:hover{border-color:var(--lb)}
+.kpi.lv[data-on]{box-shadow:0 0 0 2px var(--lb) inset}
+i.lvdot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--lb)}
+.lstrip{display:flex;gap:2px;height:36px;border-radius:10px;overflow:hidden;margin:4px 0 10px}
+.lstrip button{border:0;font:inherit;font-size:13px;padding:0 12px;text-align:left;white-space:nowrap;overflow:hidden;cursor:pointer;min-width:0}
+.lstrip button b{font-weight:800}
+.chipset{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.fchip{display:inline-flex;align-items:center;gap:6px;border:1px solid #d6dbe3;background:#fff;border-radius:99px;padding:5px 12px;font:inherit;font-size:13px;font-weight:700;color:#334155;cursor:pointer}
+.fchip:hover{border-color:#94a3b8}
+.fchip.on{background:#0f172a;border-color:#0f172a;color:#fff}
+.legend-row{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center;margin-bottom:10px}
+.lvb{display:inline-block;white-space:nowrap;font-size:12px;font-weight:800;padding:2px 10px;border-radius:99px;background:var(--lbg);color:var(--lfg);border:1px solid var(--lb)}
+.lvb.big{font-size:13px;padding:4px 12px}
+.pill{background:var(--lbg,#f1f5f9);color:var(--lfg,#0f172a)}
+.pill i{background:var(--lb,#cbd5e1)}
+table.rank tr.lvrow td{background:#fff}
+table.rank tr.lvrow td:first-child{box-shadow:inset 6px 0 0 var(--lb);background:linear-gradient(90deg,var(--lbg),#fff)}
+table.rank tr.lvrow td.nm{background:linear-gradient(90deg,#fff,#fff)}
+table.rank tr.lvrow:hover td{background:#f8fafc}
+table.rank tr.lvrow:hover td:first-child{background:var(--lbg)}
+table.rank .lvc{width:92px}
+table.matrix tr.lvrow td:first-child{box-shadow:inset 5px 0 0 var(--lb);padding-left:12px}
+.ucard2{display:block;width:100%;text-align:left;font:inherit;color:inherit;border:1px solid #e3e7ee;border-left:6px solid var(--lb);border-radius:12px;padding:10px 12px;background:linear-gradient(90deg,var(--lbg),#fff 75%);cursor:pointer}
+.ucard2:hover{border-color:var(--lb)}
+.ucard2 .t{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.ucard2 .nm{flex:1;font-weight:700;font-size:14px;line-height:1.35}
+.ucard2 .ft{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:7px;font-size:12px;color:#475569}
+.mini-strip{display:flex;gap:2px;height:8px;border-radius:4px;overflow:hidden;margin-top:8px;background:#e8ecf2}
+.fitem.lvi{border-left:4px solid var(--lb);background:var(--lbg)}
+.fitem.lvi:hover{filter:brightness(.97)}
+.fitem .lvb{font-size:11px;padding:1px 7px}
+.mhead{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:-20px -22px 12px;padding:18px 60px 16px 22px;background:var(--lbg);border-bottom:3px solid var(--lb);border-radius:14px 14px 0 0}
+.mhead h2{margin:0 !important}
+.it{background:var(--cbg,#fff)}
+.card{padding:18px 20px 16px}
+.card h2{font-size:17px}
 tr.click[data-tip],.click [data-tip]{cursor:pointer}
 @media (max-width:980px){ .cols,.plans,.g2{grid-template-columns:1fr} .drow{grid-template-columns:1fr 64px} .drow .dist{grid-column:1 / -1} }
 @media print{
@@ -384,6 +435,7 @@ let R = store.get(RES_KEY);
 let AUTH = store.get(TOKEN_KEY) || store.get(TOKEN_KEY, sessionStorage);   // {token, id, expires}
 let hasAccount = null;     // 서버에 관리자 계정이 있는지(null = 아직 모름)
 let tab = R ? 'analysis' : 'load', aSec = 'rank', loginMode = 'login';
+let levelFilter = 0;   // 순위 화면 부담 수준 거르기(0 = 전체)
 let kind = 'major';   // 결과 분석 지표: major(주요) · other(기타) · all(통합)
 const cmp = new Set();
 let modal = null;          // {type:'unit', id} | {type:'cmp'}
@@ -538,8 +590,16 @@ function tierOfUnit(uid){
   const n = units.filter(x => !!x.major === !!u.major && E.units[x.id].score != null).length, k = E.rank[uid];
   return k <= Math.ceil(n / 3) ? 'hi' : k > Math.floor(n * 2 / 3) ? 'lo' : 'mid';
 }
-const TIER = {hi:{name:'상위 ⅓', col:'var(--hi)'}, mid:{name:'중위', col:'var(--mid)'}, lo:{name:'하위 ⅓', col:'var(--lo)'}};
-const tierColU = uid => { const t = tierOfUnit(uid); return t ? TIER[t].col : 'var(--line)'; };
+/* 부담 수준 4단계: 4점 이상 응답 비율로 정한다(중앙값은 3~4점에 몰려 색 구분이 어렵기 때문).
+   색은 붉은 계열 순차형(낮음 회청 → 매우 높음 진한 빨강), 항상 글자(수준 이름)와 함께 쓴다. */
+const LEVELS = [
+  {k:4, name:'매우 높음', min:0.7, rule:'4점 이상 70% 이상', bar:'#b91c1c', bg:'#fde8e8', fg:'#7f1d1d'},
+  {k:3, name:'높음',      min:0.5, rule:'4점 이상 50~70%',   bar:'#ea580c', bg:'#ffeedd', fg:'#7c2d12'},
+  {k:2, name:'보통',      min:0.3, rule:'4점 이상 30~50%',   bar:'#d4a017', bg:'#fdf6dc', fg:'#6b4e00'},
+  {k:1, name:'낮음',      min:0,   rule:'4점 이상 30% 미만', bar:'#8796ab', bg:'#f1f4f8', fg:'#334155'}
+];
+function levelOf(uid){ const r = resultOf(uid); if (!r || r.top == null || r.score == null) return null; return LEVELS.find(L => r.top >= L.min - 1e-9); }
+const levelLegend = () => `<div class="lg">${LEVELS.map(L => `<span><i style="background:${L.bar}"></i>부담 ${L.name} <span class="muted">(${L.rule})</span></span>`).join('')}</div>`;
 // 업무 특징: 점수 경계값 대신 '4~5점 응답이 과반'처럼 응답 분포로 판단
 const pct = v => v == null ? '-' : Math.round(v * 100) + '%';
 const FEATS = [
@@ -823,54 +883,68 @@ function kindView(k = kind){
 function viewAnalysis(){
   if (kind !== 'major' && kind !== 'other') kind = 'major';
   const K = kindView(), sc = K.scored, E = engine();
-  const hi = sc.filter(x => FEATS[0].test(x.r)).length, split = sc.filter(x => x.r.sd >= 1).length;
-  const minN = sc.length ? Math.min(...sc.map(x => x.r.n)) : 0;
+  const cnt = k => sc.filter(x => levelOf(x.u.id)?.k === k).length;
+  const split = sc.filter(x => x.r.sd >= 1).length, minN = sc.length ? Math.min(...sc.map(x => x.r.n)) : 0;
   const head = `${legacyNotice()}
-    <div class="toolbar"><div class="seg" role="tablist">${KINDS.map(([k, l]) => `<button type="button" role="tab" class="${kind === k ? 'on' : ''}" data-kind="${k}">${l}</button>`).join('')}</div>
+    <div class="toolbar"><div class="seg big" role="tablist" aria-label="업무 유형">${KINDS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${kind === k}" class="${kind === k ? 'on' : ''}" data-kind="${k}">${l}</button>`).join('')}</div>
       <span class="muted small">${kind === 'major' ? `지수 = ${IDX.map(c => `${c.name} ${Math.round(E.W[c.id] * 1000) / 10}%`).join(' + ')} · 세 항목에 모두 답한 사람의 중앙값` : '종합 곤란도 원점수의 중앙값 · 기타 업무끼리만 비교'}</span></div>
-    <div class="stats">
-      <div class="stat"><b>${R.summary.submissions}<small>명</small></b><span>제출 인원</span></div>
-      <div class="stat"><b>${sc.length}<small> / ${K.list.length}</small></b><span>대표값을 낸 ${K.label}</span></div>
-      <div class="stat"><b>${fmt(K.avg)}</b><span>${K.label} 대표값 평균(1~5)</span></div>
-      <div class="stat"><b>${hi}<small>개</small></b><span>🔥 4점 이상 응답이 과반</span></div>
-      <div class="stat"><b>${split}<small>개</small></b><span>⚖️ 의견이 엇갈림</span></div>
-      <div class="stat"><b>${minN}<small>명</small></b><span>가장 적은 유효 응답</span></div>
+    <div class="kpis">
+      <div class="kpi"><span class="kl">제출 인원</span><b>${R.summary.submissions}<small>명</small></b><span class="ks">가장 적은 유효 응답 ${minN}명</span></div>
+      ${LEVELS.map(L => `<button type="button" class="kpi lv" style="--lb:${L.bar};--lbg:${L.bg};--lfg:${L.fg}" data-lvf="${L.k}" aria-pressed="${levelFilter === L.k}" ${levelFilter === L.k ? 'data-on="1"' : ''}>
+        <span class="kl"><i class="lvdot"></i>부담 ${L.name}</span><b>${cnt(L.k)}<small>개</small></b><span class="ks">${L.rule}</span></button>`).join('')}
+      <div class="kpi"><span class="kl">⚖️ 의견 엇갈림</span><b>${split}<small>개</small></b><span class="ks">표준편차 1.0 이상</span></div>
     </div>
-    <div class="seg sub" role="tablist">${[['rank', '곤란도 순위'], ['viz', '한눈에 보기'], ['dept', '2026 부서별'], ['feat', '특징별']].map(([k, l]) => `<button type="button" role="tab" class="${aSec === k ? 'on' : ''}" data-sec="${k}">${l}</button>`).join('')}</div>`;
+    <div class="seg sub" role="tablist" aria-label="보기">${[['rank', '곤란도 순위'], ['viz', '한눈에 보기'], ['dept', '2026 부서별'], ['feat', '특징별']].map(([k, l]) => `<button type="button" role="tab" aria-selected="${aSec === k}" class="${aSec === k ? 'on' : ''}" data-sec="${k}">${l}</button>`).join('')}</div>`;
   return head + (aSec === 'dept' ? secDept(K) : aSec === 'viz' ? secViz(K) : aSec === 'feat' ? secFeat(K) : secRank(K));
 }
-const pill = (v, uid) => { const t = tierOfUnit(uid); return `<span class="pill" data-tip="${t ? (unitById(uid).major ? '주요' : '기타') + ' 업무 ' + TIER[t].name : ''}"><i style="background:${tierColU(uid)}"></i>${fmt(v)}</span>`; };
+/** 대표값 표시: 부담 수준 색 + 글자(색만으로 구분하지 않음) */
+const pill = (v, uid) => { const L = levelOf(uid); return `<span class="pill" style="--lb:${L ? L.bar : '#cbd5e1'};--lbg:${L ? L.bg : '#f1f5f9'};--lfg:${L ? L.fg : '#334155'}" data-tip="${L ? `부담 ${L.name} · ${L.rule}` : ''}"><i></i>${fmt(v)}</span>`; };
+const lvBadge = uid => { const L = levelOf(uid); return L ? `<span class="lvb" style="--lb:${L.bar};--lbg:${L.bg};--lfg:${L.fg}">${L.name}</span>` : ''; };
+const lvStyle = uid => { const L = levelOf(uid); return L ? `--lb:${L.bar};--lbg:${L.bg};--lfg:${L.fg}` : '--lb:#cbd5e1;--lbg:#fff;--lfg:#334155'; };
+/** 부담 수준 요약 막대: 업무 수를 수준별로 쌓아 한눈에 */
+function levelStrip(K){
+  const n = K.scored.length; if (!n) return '';
+  return `<div class="lstrip" role="img" aria-label="부담 수준별 업무 수">${LEVELS.map(L => { const c = K.scored.filter(x => levelOf(x.u.id)?.k === L.k).length; return c ? `<button type="button" style="flex:${c};background:${L.bar};color:${inkOn(L.bar)}" data-lvf="${L.k}" data-tip="부담 ${L.name}: ${c}개 (${L.rule})"><b>${L.name}</b> ${c}</button>` : ''; }).join('')}</div>`;
+}
 function secRank(K){
-  const rows = K.list.map(x => {
-    const u = x.u, r = x.r, s = r.score, E = engine();
-    return `<tr class="click" data-unit="${u.id}">
+  const E = engine(), list = levelFilter ? K.list.filter(x => levelOf(x.u.id)?.k === levelFilter) : K.list;
+  const rows = list.map(x => {
+    const u = x.u, r = x.r, s = r.score;
+    return `<tr class="click lvrow" style="${lvStyle(u.id)}" data-unit="${u.id}" tabindex="0" role="button" aria-label="${esc(u.name)} 자세히 보기">
       <td class="no">${s != null ? E.rank[u.id] : '–'}</td>
-      <td class="ck"><input type="checkbox" data-cmp="${u.id}" ${cmp.has(u.id) ? 'checked' : ''} ${!cmp.has(u.id) && cmp.size >= 3 ? 'disabled' : ''} aria-label="비교에 넣기" data-tip="비교에 넣기(같은 유형 2~3개)"></td>
+      <td class="ck"><input type="checkbox" data-cmp="${u.id}" ${cmp.has(u.id) ? 'checked' : ''} ${!cmp.has(u.id) && cmp.size >= 3 ? 'disabled' : ''} aria-label="${esc(u.name)} 비교에 넣기" data-tip="비교에 넣기(같은 유형 2~3개)"></td>
       <td class="nm"><b>${esc(u.name)}</b><div class="small muted">${dept26(u)} · ${K.k === 'major' ? `완전 응답 ${r.n}명` : `유효 응답 ${r.n}명`}</div></td>
       <td class="val">${s != null ? pill(s, u.id) : '<span class="muted small">산출 불가</span>'}</td>
+      <td class="lvc">${lvBadge(u.id)}</td>
       <td class="dcol">${distBar(r.dist, r.n, {big: true})}</td>
-      <td class="num tb" data-tip="4~5점 응답 비율">${pct(r.top)}</td>
       ${K.k === 'major' ? `<td class="tcol">${itemTriplet(r)}</td>` : ''}
       <td class="fe">${featIcons(u.id)}</td></tr>`;
   }).join('');
-  return `<div class="card"><div class="card-h"><h2>${K.label} · 대표값 높은 순</h2>${distLegend()}</div>
-    <p class="muted small">대표값 = ${K.k === 'major' ? '세 항목에 모두 답한 사람의 지수' : '종합 곤란도'} 중앙값. 막대 = 1~5점 응답 분포(${K.k === 'major' ? '지수를 반올림' : '원점수'}), 오른쪽 % = 4~5점 비율${K.k === 'major' ? ', 작은 막대 = 세 요소 중앙값' : ''}. 동점은 같은 순위입니다. <b>줄을 누르면 자세히</b>, 왼쪽 칸으로 2~3개를 비교합니다.</p>
-    <div class="tbl-wrap"><table class="rank"><thead><tr><th class="no">순위</th><th></th><th>업무</th><th>대표값</th><th>응답 분포</th><th class="num">4~5점</th>${K.k === 'major' ? '<th>세 요소 중앙값</th>' : ''}<th>특징</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+  return `<div class="card"><div class="card-h"><h2>${K.label} · 곤란도 순위</h2>
+      <div class="chipset" role="group" aria-label="부담 수준으로 거르기"><button type="button" class="fchip ${levelFilter ? '' : 'on'}" data-lvf="0">전체 ${K.scored.length}</button>${LEVELS.map(L => `<button type="button" class="fchip ${levelFilter === L.k ? 'on' : ''}" style="--lb:${L.bar}" data-lvf="${L.k}"><i class="lvdot"></i>${L.name}</button>`).join('')}</div></div>
+    ${levelStrip(K)}
+    <div class="legend-row">${levelLegend()}${distLegend()}</div>
+    <div class="tbl-wrap"><table class="rank"><thead><tr><th class="no">순위</th><th></th><th>업무</th><th>대표값</th><th>부담 수준</th><th>응답 분포(1~5점)</th>${K.k === 'major' ? '<th>세 요소 중앙값</th>' : ''}<th>특징</th></tr></thead><tbody>${rows || `<tr><td colspan="8" class="muted">해당 수준의 업무가 없습니다.</td></tr>`}</tbody></table></div>
+    <p class="muted small">대표값 = ${K.k === 'major' ? '세 항목에 모두 답한 사람의 지수' : '종합 곤란도'} 중앙값, 동점은 같은 순위. 부담 수준과 줄 색 = 4점 이상 응답 비율. 줄을 누르거나 Enter를 누르면 자세히, 왼쪽 칸으로 2~3개를 비교합니다.</p></div>
     ${cmp.size ? `<div class="cmpbar"><span>비교할 업무 ${cmp.size}개: ${[...cmp].map(id => esc(unitById(id)?.name)).join(', ')}</span><span class="sp"></span>
       <button type="button" class="btn sm ghost" data-act="cmp-clear">비우기</button>
       <button type="button" class="btn sm primary" data-act="cmp-open" ${cmp.size < 2 ? 'disabled' : ''}>${cmp.size < 2 ? '하나 더 고르세요' : '비교하기'}</button></div>` : ''}`;
 }
+function ucard(x){
+  const u = x.u, r = x.r, E = engine();
+  return `<button type="button" class="ucard2" style="${lvStyle(u.id)}" data-unit="${u.id}" aria-label="${esc(u.name)} 자세히 보기">
+    <div class="t"><span class="nm">${esc(u.name)}</span>${r.score != null ? pill(r.score, u.id) : '<span class="muted small">산출 불가</span>'}</div>
+    ${distBar(r.dist, r.n)}
+    <div class="ft">${lvBadge(u.id)}<span>${r.score != null ? `${E.rank[u.id]}위 · 4점 이상 ${pct(r.top)}` : ''}</span><span class="sp"></span>${featIcons(u.id)}</div></button>`;
+}
 function secDept(K){
-  const E = engine();
-  return `<p class="muted">2026학년도 부서별로 ${K.label}를 나눴습니다. 색 띠는 같은 유형 안의 위치(상위 ⅓ · 중위 · 하위 ⅓)입니다. 카드를 누르면 자세히 나옵니다.</p>
+  return `<div class="legend-row" style="margin-bottom:10px">${levelLegend()}</div>
   <div class="cols">${DEPT26.map((d, i) => {
-    const xs = K.list.filter(x => dept26(x.u) === d), sc = xs.filter(x => x.r.score != null).map(x => x.r.score);
+    const xs = K.list.filter(x => dept26(x.u) === d), sc = xs.filter(x => x.r.score != null);
     return `<div class="col" style="--c:${DCOL[i]};--cs:${DSOFT[i]}"><div class="col-h"><h3>${d}${d === '교육연구정보부' ? ' <span class="small muted">(2027 폐지)</span>' : ''}</h3>
-      <div class="sub">${K.label} ${xs.length}개 · 대표값 평균 <b>${fmt(sc.length ? avgOf(sc) : null)}</b> · 🔥 ${xs.filter(x => x.r.score != null && FEATS[0].test(x.r)).length}개</div></div>
-      <div class="col-b">${xs.map(x => `<button type="button" class="ucard" data-unit="${x.u.id}" style="--tc:${tierColU(x.u.id)}">
-        <div class="t"><span class="nm">${esc(x.u.name)}</span>${x.r.score != null ? pill(x.r.score, x.u.id) : '<span class="muted small">산출 불가</span>'}</div>
-        ${distBar(x.r.dist, x.r.n)}
-        <div class="ft"><span>${x.r.score != null ? `${E.rank[x.u.id]}위 · 4~5점 ${pct(x.r.top)}` : ''}</span><span class="sp"></span>${featIcons(x.u.id)}</div></button>`).join('') || '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
+      <div class="sub">${K.label} ${xs.length}개 · 대표값 평균 <b>${fmt(sc.length ? avgOf(sc.map(x => x.r.score)) : null)}</b></div>
+      <div class="mini-strip">${LEVELS.map(L => { const c = sc.filter(x => levelOf(x.u.id)?.k === L.k).length; return c ? `<span style="flex:${c};background:${L.bar}" data-tip="부담 ${L.name} ${c}개"></span>` : ''; }).join('')}</div></div>
+      <div class="col-b">${xs.map(ucard).join('') || '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
   }).join('')}</div>`;
 }
 function secFeat(K){
@@ -879,14 +953,14 @@ function secFeat(K){
     const us = K.scored.filter(x => f.test(x.r));
     return `<div class="fcard"><h3><span class="ico">${f.ico}</span>${f.name}<span class="sp"></span><span class="cnt">${us.length}</span></h3>
       <div class="def">${esc(f.def)}</div>
-      <div class="flist">${us.length ? us.map(x => `<button type="button" class="fitem" data-unit="${x.u.id}"><span class="nm">${esc(x.u.name)}</span><b>${fmt(x.r.score)}</b></button>`).join('') : '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
+      <div class="flist">${us.length ? us.map(x => `<button type="button" class="fitem lvi" style="${lvStyle(x.u.id)}" data-unit="${x.u.id}"><span class="nm">${esc(x.u.name)}</span>${lvBadge(x.u.id)}<b>${fmt(x.r.score)}</b></button>`).join('') : '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
   }).join('');
   const mf = fs.filter(f => f.k !== 'easy');
   const matrix = K.scored.map(x => { const has = new Set(featsOf(x.u.id).map(f => f.k));
-    return `<tr class="click" data-unit="${x.u.id}"><td>${esc(x.u.name)}</td><td class="num"><b>${fmt(x.r.score)}</b></td>${mf.map(f => `<td class="m">${has.has(f.k) ? `<span class="ico">${f.ico}</span>` : '<span class="dotx">·</span>'}</td>`).join('')}</tr>`; }).join('');
+    return `<tr class="click lvrow" style="${lvStyle(x.u.id)}" data-unit="${x.u.id}" tabindex="0" role="button"><td class="nm">${esc(x.u.name)}</td><td class="num">${pill(x.r.score, x.u.id)}</td>${mf.map(f => `<td class="m">${has.has(f.k) ? `<span class="ico">${f.ico}</span>` : '<span class="dotx">·</span>'}</td>`).join('')}</tr>`; }).join('');
   return `<p class="muted">점수 경계값 대신 <b>응답 분포</b>(4~5점 응답이 과반인지 등)로 특징을 정했습니다. 한 업무가 여러 특징에 들어갈 수 있습니다.</p>
     <div class="fgrid">${cards}</div>
-    <div class="card" style="margin-top:14px"><h2>업무별 특징 표</h2><div class="tbl-wrap"><table class="matrix"><thead><tr><th>업무</th><th class="num">대표값</th>${mf.map(f => `<th class="v" data-tip="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</th>`).join('')}</tr></thead><tbody>${matrix}</tbody></table></div></div>`;
+    <div class="card" style="margin-top:14px"><div class="card-h"><h2>업무별 특징 표</h2>${levelLegend()}</div><div class="tbl-wrap"><table class="matrix"><thead><tr><th>업무</th><th class="num">대표값</th>${mf.map(f => `<th class="v" data-tip="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</th>`).join('')}</tr></thead><tbody>${matrix}</tbody></table></div></div>`;
 }
 
 /* ---------- 한눈에 보기 ---------- */
@@ -1046,9 +1120,10 @@ function exportAnalysis(){
 function unitDetail(uid){
   const u = unitById(uid), r = resultOf(uid), E = engine(), d = dept26(u);
   if (!r) return `<h2>${esc(u.name)}</h2>${legacyNotice() || '<p class="muted">아직 응답이 없습니다.</p>'}`;
-  const s = r.st, cms = (R.comments || []).filter(c => c.unit === uid), t = tierOfUnit(uid), n = units.filter(x => !!x.major === !!u.major && E.units[x.id].score != null).length;
-  return `<h2>${esc(u.name)}</h2>
-    <div class="row small"><span class="tag other">2026 ${d}</span><span class="tag ${u.major ? 'major' : 'other'}">${u.major ? '주요 업무 · 세 요소 지수' : '기타 업무 · 종합 곤란도'}</span>${t ? `<span class="tag" style="background:${TIER[t].col};color:#fff">${u.major ? '주요' : '기타'} 업무 ${TIER[t].name}</span>` : ''}
+  const s = r.st, cms = (R.comments || []).filter(c => c.unit === uid), n = units.filter(x => !!x.major === !!u.major && E.units[x.id].score != null).length;
+  const LV = levelOf(uid);
+  return `<div class="mhead" style="${lvStyle(uid)}"><h2>${esc(u.name)}</h2>${LV ? `<span class="lvb big" style="--lb:${LV.bar};--lbg:#fff;--lfg:${LV.fg}">부담 ${LV.name} · ${LV.rule}</span>` : ''}</div>
+    <div class="row small"><span class="tag other">2026 ${d}</span><span class="tag ${u.major ? 'major' : 'other'}">${u.major ? '주요 업무 · 세 요소 지수' : '기타 업무 · 종합 곤란도'}</span>
       ${featsOf(uid).map(f => `<span class="tag other" data-tip="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</span>`).join('')}</div>
     <div class="tiles">
       <div class="tile"><b>${r.score != null ? fmt(r.score) : '산출 불가'}</b><span>대표값(중앙값)</span></div>
@@ -1319,7 +1394,7 @@ function suggestSeats(items){
 
 function itemChip(it){
   const lockIco = it.toHead ? '<span class="ico" title="부장 고정">👑</span>' : it.fixed ? '<span class="ico" title="부서 고정">📌</span>' : it.headDuty ? '<span class="tag major" title="2026 부장 업무(옮길 수 있음)" style="padding:0 5px">부장</span>' : '';
-  return `<div class="it" draggable="${it.head ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head || it.headDuty ? 'var(--accent)' : it.tier ? TIER[it.tier].col : 'var(--line)'}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''} · 누르면 메뉴">
+  return `<div class="it" draggable="${it.head ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head || it.headDuty ? 'var(--accent)' : (it.uid && levelOf(it.uid)) ? levelOf(it.uid).bar : 'var(--line)'};${it.uid && levelOf(it.uid) ? '--cbg:' + levelOf(it.uid).bg : ''}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''} · 누르면 메뉴">
     ${lockIco}<span class="nm">${esc(it.name)}${it.parent ? `<br><span class="small muted">${esc(it.parent)}</span>` : ''}</span>
     ${it.mw >= 0.5 ? '<span class="tag major" title="주요 업무" style="padding:0 5px">주</span>' : ''}${it.hi ? '<span class="ico" title="4점 이상 응답 과반(고부담)">🔥</span>' : ''}${it.resp ? '<span class="ico" title="책임·민원 4~5점 과반(고책임)">📞</span>' : ''}<span class="pt">${fmt(it.pts, 1)}</span></div>`;
 }
@@ -1371,6 +1446,7 @@ function viewPlan(){
       <button type="button" class="btn danger sm" data-act="clear-assign">배정 모두 지우기</button></div>
       ${customPanel()}
       ${PLANS ? plansView() : ''}</div>
+    <div class="legend-row"><b class="small">업무 칩 색</b>${levelLegend()}<span class="lg"><span><i style="background:var(--accent)"></i>부장 업무</span></span></div>
     <div class="cols">${cols}</div>
     ${overlapCard(L)}
     <p class="muted small">👑 = 부장 고정(각 부장 고유 업무, 온라인공동교육과정부장 ← 공동교육과정Ⅰ). 📌 = 부서 고정(공동교육과정Ⅱ → 온라인공동교육과정부, 강사·생기부·일과 → 교무기획부, 홍보·설명회·대학 연계 → 교육과정부, 평가는 두 영역으로 나눠 고정). '주' = 주요 업무. 막대 색: 초록 평균 ±10%, 빨강 많음, 주황 적음. 업무를 누르면 담당 변경·부서 이동·쪼개기 메뉴가 나옵니다.</p>
@@ -1571,7 +1647,8 @@ document.addEventListener('click', e => {
   if (tEl.closest('[data-close]') && !tEl.closest('.modal')) { modal = null; return renderLayer(); }
   const tb = tEl.closest('[data-tab]'); if (tb && !tb.disabled){ tab = tb.dataset.tab; menu = null; render(); window.scrollTo(0, 0); return; }
   const sec = tEl.closest('[data-sec]'); if (sec){ aSec = sec.dataset.sec; return render(); }
-  const kd = tEl.closest('[data-kind]'); if (kd){ kind = kd.dataset.kind; cmp.clear(); return render(); }
+  const kd = tEl.closest('[data-kind]'); if (kd){ kind = kd.dataset.kind; cmp.clear(); levelFilter = 0; return render(); }
+  const lf = tEl.closest('[data-lvf]'); if (lf){ const k = +lf.dataset.lvf; levelFilter = k && levelFilter !== k ? k : 0; if (aSec !== 'rank') aSec = 'rank'; return render(); }
   const ck = tEl.closest('[data-cmp]'); if (ck) return;   // 체크박스는 change에서 처리
   const add = tEl.closest('[data-cmpadd]'); if (add){ cmp.add(add.dataset.cmpadd); render(); return; }
   const un = tEl.closest('[data-unit]'); if (un){ menu = null; modal = {type:'unit', id: un.dataset.unit}; return renderLayer(); }
@@ -1658,6 +1735,8 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if (menu) { menu = null; return renderLayer(); } if (modal) { modal = null; return renderLayer(); } }
+  const un = e.target.closest && e.target.closest('tr[data-unit][tabindex]');
+  if (un && (e.key === 'Enter' || e.key === ' ') && e.target === un){ e.preventDefault(); modal = {type:'unit', id: un.dataset.unit}; return renderLayer(); }
   if (e.key !== 'Enter') return;
   const id = e.target.id;
   if (id === 'lgId' || id === 'lgPw') doLogin();
