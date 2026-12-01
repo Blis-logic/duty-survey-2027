@@ -267,6 +267,33 @@ table.ovt td.ovc small{color:var(--muted)}
 table.ovt .flag{display:inline-block;margin-top:3px;font-size:11px;font-weight:800;color:#9a3412}
 #tip{position:fixed;z-index:100;display:none;max-width:320px;background:#0f172a;color:#fff;font-size:12.5px;line-height:1.45;padding:7px 10px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none}
 [data-tip]{cursor:default}
+/* ---- 주요/기타 버튼 색, 특징 카드, 화면 전환 슬라이드 ---- */
+.seg .kb{display:inline-flex;align-items:center}
+.kdot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:8px}
+.kb-major .kdot{background:#2a78d6}
+.kb-other .kdot{background:#0d9488}
+.seg button.kb-major.on{background:#2a78d6;color:#fff;box-shadow:0 1px 3px rgba(42,120,214,.35)}
+.seg button.kb-other.on{background:#0d9488;color:#fff;box-shadow:0 1px 3px rgba(13,148,136,.35)}
+.seg button.kb.on .kdot{background:#fff}
+.seg button.kb-major:not(.on):hover{color:#1d5fae}
+.seg button.kb-other:not(.on):hover{color:#0f766e}
+.fgrid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px}
+.fcard.fc2{border:1px solid #e3e7ee;border-top:6px solid var(--fc);border-radius:14px;padding:0 0 12px;overflow:hidden}
+.fc2 .fh{display:flex;gap:12px;align-items:center;padding:14px 16px 12px;background:linear-gradient(180deg,color-mix(in srgb,var(--fc) 10%,#fff),#fff)}
+.fc2 .fic{flex:none;display:flex;align-items:center;justify-content:center;width:52px;height:52px;border-radius:14px;font-size:30px;background:color-mix(in srgb,var(--fc) 16%,#fff);box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--fc) 35%,#fff)}
+.fc2 .fhx{flex:1;min-width:0}
+.fc2 .fhx h3{margin:0;font-size:19px;font-weight:800;letter-spacing:-.01em;color:#0f172a}
+.fc2 .fhx .def{margin:3px 0 0;font-size:12.5px;color:#475569}
+.fc2 .cnt2{flex:none;text-align:center;font-size:12px;color:#475569;line-height:1.1}
+.fc2 .cnt2 b{display:block;font-size:26px;font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums}
+.fc2 .flist{padding:0 12px}
+table.matrix th.v .ico{font-size:20px;display:block;margin-bottom:4px}
+main.sl-r{animation:slideR .22s ease-out}
+main.sl-l{animation:slideL .22s ease-out}
+@keyframes slideR{from{transform:translateX(32px);opacity:0}to{transform:none;opacity:1}}
+@keyframes slideL{from{transform:translateX(-32px);opacity:0}to{transform:none;opacity:1}}
+main{overflow-x:clip}
+@media (prefers-reduced-motion: reduce){ main.sl-r,main.sl-l{animation:none} }
 /* ---- v5 대시보드: 부담 수준 색·배치·접근성 (애니메이션 없음) ---- */
 body{background:#f5f7fa}
 header{box-shadow:none;border-bottom:1px solid #e3e7ee}
@@ -435,6 +462,7 @@ let R = store.get(RES_KEY);
 let AUTH = store.get(TOKEN_KEY) || store.get(TOKEN_KEY, sessionStorage);   // {token, id, expires}
 let hasAccount = null;     // 서버에 관리자 계정이 있는지(null = 아직 모름)
 let tab = R ? 'analysis' : 'load', aSec = 'rank', loginMode = 'login';
+let slideDir = 0;      // 화면 전환 슬라이드 방향(1 = 오른쪽에서, -1 = 왼쪽에서, 0 = 없음)
 let levelFilter = 0;   // 순위 화면 부담 수준 거르기(0 = 전체)
 let kind = 'major';   // 결과 분석 지표: major(주요) · other(기타) · all(통합)
 const cmp = new Set();
@@ -461,7 +489,7 @@ const savePlan = () => store.set(PLAN_KEY, P);
    결과 해석 (분석 도구 안에서만 계산. 설문·응답 시트·서버 요약은 바꾸지 않음)
    ---------------------------------------------------------
    주요 업무 개인별 지수 = wV·V + wE·E + wR·R  (V 업무량, E 전문성, R 책임·민원, 1~5점, 가중치 합 1)
-     · 기본 가중치는 표준 가중치(업무량 60%, 전문성 15%, 책임·민원 25%, 2026-12-02 결정). 동일 가중(⅓씩)·위원회 가중과 비교할 수 있다.
+     · 기본 가중치는 표준 가중치(업무량 60%, 전문성 15%, 책임·민원 25%, 2026-12-02 결정). 위원회 가중(스윙)과 비교할 수 있다.
      · 업무 곤란도 점수 = wV·(업무량 평균) + wE·(전문성 평균) + wR·(책임·민원 평균). 항목 평균은 그 항목에 답한 모든 값.
      · 대표값(중앙값)은 쓰지 않는다. 결측은 0점으로 처리하지 않고, 한 항목이라도 응답이 없으면 '산출 불가'.
      · 부담 수준 = wV·(업무량 4~5점 비율) + wE·(…) + wR·(…) — 같은 가중치로 계산한 고부담 응답 비율.
@@ -486,7 +514,6 @@ const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) =
 const EPS = 1e-9;
 
 /* ----- 가중치 ----- */
-const EQUAL_W = {c1: 1 / 3, c2: 1 / 3, c3: 1 / 3};
 /** 표준 가중치(2026-12-02 결정): 업무량 60%, 전문성 15%, 책임·민원 25% */
 const STANDARD_W = {c1: 0.60, c2: 0.15, c3: 0.25};
 const normW = o => { const t = IDX.reduce((a, c) => a + (+o[c.id] || 0), 0); return t > 0 ? Object.fromEntries(IDX.map(c => [c.id, (+o[c.id] || 0) / t])) : null; };
@@ -498,24 +525,9 @@ function committeeWeights(){
   const range = Object.fromEntries(IDX.map(c => [c.id, [Math.min(...ms.map(x => x[c.id])), Math.max(...ms.map(x => x[c.id]))]]));
   return {w, range, n: ms.length, each: ms};
 }
-const pearson = (a, b) => { const ma = avgOf(a), mb = avgOf(b); let n = 0, x = 0, y = 0; a.forEach((v, i) => { n += (v - ma) * (b[i] - mb); x += (v - ma) ** 2; y += (b[i] - mb) ** 2; }); return x && y ? n / Math.sqrt(x * y) : 0; };
-/** 민감도 비교용 객관 가중치(CRITIC·엔트로피): 업무 × 3개 항목 평균 표. 학교가 중요하게 보는 기준과는 다른 정보 */
-function objectiveWeights(M){
-  const m = M.length; if (m < 3) return null;
-  const col = j => M.map(r => r[j]);
-  const Z = IDX.map((_, j) => { const c = col(j), lo = Math.min(...c), hi = Math.max(...c); return c.map(v => hi > lo ? (v - lo) / (hi - lo) : 0); });
-  const sd = Z.map(z => { const mu = avgOf(z); return Math.sqrt(z.reduce((a, v) => a + (v - mu) ** 2, 0) / (m - 1)); });
-  const C = IDX.map((_, j) => sd[j] * IDX.reduce((a, __, k) => a + (k === j ? 0 : 1 - pearson(Z[j], Z[k])), 0));
-  const d = IDX.map((_, j) => { const c = col(j).map(v => (v - 1) / 4 + 1e-6), t = c.reduce((a, b) => a + b, 0); return 1 + c.reduce((a, v) => a + (v / t) * Math.log(v / t), 0) / Math.log(m); });
-  const cs = C.reduce((a, b) => a + b, 0), ds = d.reduce((a, b) => a + b, 0);
-  return {critic: cs > 0 ? Object.fromEntries(IDX.map((c, j) => [c.id, C[j] / cs])) : null, entropy: ds > 0 ? Object.fromEntries(IDX.map((c, j) => [c.id, d[j] / ds])) : null};
-}
 const W_METHODS = [
   {k:'standard', name:'표준 가중(60·15·25)', note:'기본값 · 업무량 60%, 전문성 15%, 책임·민원 25%', main:true},
-  {k:'equal', name:'동일 가중(⅓씩)', note:'비교용 · 세 요소를 똑같이', main:true},
   {k:'committee', name:'위원회 가중(스윙)', note:'인사자문위원회가 스윙 가중법으로 정한 값 · 아래에서 입력', main:true},
-  {k:'critic', name:'CRITIC(민감도 비교용)', note:'응답 자료의 변별력·항목 간 중복으로 계산 · 중요도와는 다른 정보'},
-  {k:'entropy', name:'엔트로피(민감도 비교용)', note:'응답 자료의 퍼짐으로 계산 · 작은 차이에 민감'}
 ];
 const majorIndex = (v, W) => IDX.every(c => v.s[c.id] != null) ? IDX.reduce((a, c) => a + W[c.id] * v.s[c.id], 0) : null;
 /** 동점은 같은 순위(1, 1, 3 …). 값 비교는 반올림 전 원값으로 */
@@ -545,12 +557,9 @@ function engine(){
   const V = R.vectors || null, E = {R, units: {}, legacy: !V};
   // 가중치 후보
   const cw = committeeWeights();
-  E.wsets = {standard: STANDARD_W, equal: EQUAL_W};
+  E.wsets = {standard: STANDARD_W};
   if (cw) E.wsets.committee = cw.w;
   E.committee = cw;
-  const M = V ? units.filter(u => u.major && V[u.id] && V[u.id].length).map(u => IDX.map(c => avgOf(V[u.id].map(v => v.s[c.id]).filter(x => x != null).map(Number)) ?? 1)) : [];
-  const ow = objectiveWeights(M);
-  if (ow){ if (ow.critic) E.wsets.critic = ow.critic; if (ow.entropy) E.wsets.entropy = ow.entropy; }
   E.wMode = E.wsets[S.weightMode] && W_METHODS.find(m => m.k === S.weightMode)?.main ? S.weightMode : 'standard';
   E.W = E.wsets[E.wMode];
   units.forEach(u => {
@@ -560,7 +569,6 @@ function engine(){
       if (u.major){
         IDX.forEach(c => x.items[c.id] = itemStat(vec.map(v => v.s[c.id]).filter(v => v != null).map(Number)));
         x.idx = vec.map(v => majorIndex(v, E.W)).filter(v => v != null);
-        x.idxEq = vec.map(v => majorIndex(v, EQUAL_W)).filter(v => v != null);
         // 시기: 유효 응답 = 시기 문항에 답한 사람('몰리는 시기 없음' 포함), 무응답 제외
         const pv = vec.filter(v => v.s.c4 != null || v.p.length);
         x.period = {valid: pv.length, none: pv.filter(v => v.p.includes(NONE_LABEL)).length,
@@ -592,7 +600,6 @@ function engine(){
   // 유형 안 순위(동점 같은 순위)
   E.rank = {};
   ['major', 'other'].forEach(t => Object.assign(E.rank, rankMap(units.filter(u => (t === 'major') === !!u.major).map(u => ({id: u.id, v: E.units[u.id].score, t: E.units[u.id].mean})))));
-  E.rankEq = rankMap(units.filter(u => u.major).map(u => { const v = weighted(E.units[u.id].items, EQUAL_W); return {id: u.id, v, t: v}; }));
   CACHE = E;
   return E;
 }
@@ -761,7 +768,7 @@ function mapSvg(xs){
   });
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="업무 특성 지도">${g}</svg>`;
 }
-/** 순위 변동 기울기 그림: 동일 가중 순위 → 비교 가중 순위 */
+/** 순위 변동 기울기 그림: 표준 가중 순위 → 위원회 가중 순위 */
 function slopeSvg(rows, la, lb){
   const n = rows.length; if (!n) return '';
   const W = 760, rowH = 26, T = 34, H = T + n * rowH + 10, xa = 250, xb = W - 250;
@@ -800,8 +807,10 @@ function render(){
   document.getElementById('tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-tab="${k}" ${k !== 'load' && !R ? 'disabled' : ''}>${l}</button>`).join('');
   const v = {load:viewLoad, people:viewPeople, analysis:viewAnalysis, calc:viewCalc, plan:viewPlan, output:viewOutput}[tab];
   const y = window.scrollY;
-  document.getElementById('main').innerHTML = v();
+  const mainEl = document.getElementById('main');
+  mainEl.innerHTML = v();
   window.scrollTo(0, y);
+  if (slideDir){ mainEl.classList.remove('sl-l', 'sl-r'); void mainEl.offsetWidth; mainEl.classList.add(slideDir > 0 ? 'sl-r' : 'sl-l'); slideDir = 0; }
   renderLayer();
 }
 function renderLayer(){
@@ -904,7 +913,7 @@ function viewAnalysis(){
   const cnt = k => sc.filter(x => levelOf(x.u.id)?.k === k).length;
   const split = sc.filter(x => x.r.sd >= 1).length, minN = sc.length ? Math.min(...sc.map(x => x.r.n)) : 0;
   const head = `${legacyNotice()}
-    <div class="toolbar"><div class="seg big" role="tablist" aria-label="업무 유형">${KINDS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${kind === k}" class="${kind === k ? 'on' : ''}" data-kind="${k}">${l}</button>`).join('')}</div>
+    <div class="toolbar"><div class="seg big" role="tablist" aria-label="업무 유형">${KINDS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${kind === k}" class="kb kb-${k} ${kind === k ? 'on' : ''}" data-kind="${k}"><i class="kdot"></i>${l}</button>`).join('')}</div>
       <span class="muted small">${kind === 'major' ? `곤란도 점수 = ${IDX.map(c => `${c.name} 평균 × ${Math.round(E.W[c.id] * 1000) / 10}%`).join(' + ')}` : '곤란도 점수 = 종합 곤란도 평균 · 기타 업무끼리만 비교'}</span></div>
     <div class="kpis">
       <div class="kpi"><span class="kl">제출 인원</span><b>${R.summary.submissions}<small>명</small></b><span class="ks">가장 적은 유효 응답 ${minN}명</span></div>
@@ -965,12 +974,13 @@ function secDept(K){
       <div class="col-b">${xs.map(ucard).join('') || '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
   }).join('')}</div>`;
 }
+/** 특징별 구분 색(범주 색 순서 고정) */
+const FCOL = {hi:'#e34948', load:'#2a78d6', exp:'#6250d6', resp:'#eb6834', peak:'#eda100', year:'#1baf7a', vac:'#e87ba4', split:'#008300', easy:'#8796ab'};
 function secFeat(K){
   const fs = FEATS.filter(f => K.k === 'major' || ['hi', 'split', 'easy'].includes(f.k));
   const cards = fs.map(f => {
     const us = K.scored.filter(x => f.test(x.r));
-    return `<div class="fcard"><h3><span class="ico">${f.ico}</span>${f.name}<span class="sp"></span><span class="cnt">${us.length}</span></h3>
-      <div class="def">${esc(f.def)}</div>
+    return `<div class="fcard fc2" style="--fc:${FCOL[f.k] || '#64748b'}"><div class="fh"><span class="fic ico" aria-hidden="true">${f.ico}</span><div class="fhx"><h3>${f.name}</h3><div class="def">${esc(f.def)}</div></div><span class="cnt2"><b>${us.length}</b>개</span></div>
       <div class="flist">${us.length ? us.map(x => `<button type="button" class="fitem lvi" style="${lvStyle(x.u.id)}" data-unit="${x.u.id}"><span class="nm">${esc(x.u.name)}</span>${lvBadge(x.u.id)}<b>${fmt(x.r.score)}</b></button>`).join('') : '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
   }).join('');
   const mf = fs.filter(f => f.k !== 'easy');
@@ -1028,20 +1038,20 @@ function selfChecks(){
   const all5 = [v(5, 5, 5), v(5, 5, 5), v(5, 5, 5)];
   const A = [v(3, 4, 2, ['1학기 초']), v(4, 4, 3, ['1학기 초', '2학기 말'])], B = [v(3, 4, 2, SEM.slice(0, 5)), v(4, 4, 3)];
   const part = [v(4, 3, null), v(5, 5, 5), v(2, null, 3)];
-  const third = normW({c1: 100, c2: 100, c3: 100});
+  const sameAsStd = normW({c1: 60, c2: 15, c3: 25});
   const units3 = [{id: 'a', vs: [v(5, 1, 3), v(4, 2, 3)]}, {id: 'b', vs: [v(2, 5, 4), v(3, 4, 4)]}, {id: 'c', vs: [v(3, 3, 3), v(3, 3, 2)]}];
   const rk = W => rankMap(units3.map(u => ({id: u.id, v: wsc(u.vs, W), t: wsc(u.vs, W)})));
-  const rkEq = rk(EQUAL_W), rkThird = rk(third);
+  const rkStd = rk(STANDARD_W), rkSame = rk(sameAsStd);
   const ties = rankMap([{id: 'x', v: 3.5}, {id: 'y', v: 3.5}, {id: 'z', v: 3}]);
   return [
-    ['모든 응답자의 세 점수가 5점이면 동일·위원회 가중 모두 곤란도 점수 5점', Math.abs(wsc(all5, EQUAL_W) - 5) < EPS && Math.abs(wsc(all5, cw) - 5) < EPS],
-    ['세 점수가 같고 바쁜 시기 수만 다르면 곤란도 점수가 같음', Math.abs(wsc(A, EQUAL_W) - wsc(B, EQUAL_W)) < EPS],
+    ['모든 응답자의 세 점수가 5점이면 표준·위원회 가중 모두 곤란도 점수 5점', Math.abs(wsc(all5, STANDARD_W) - 5) < EPS && Math.abs(wsc(all5, cw) - 5) < EPS],
+    ['세 점수가 같고 바쁜 시기 수만 다르면 곤란도 점수가 같음', Math.abs(wsc(A, STANDARD_W) - wsc(B, STANDARD_W)) < EPS],
     ['점수 = 세 요소 평균 × 가중치의 합(계산 예: 4·3·5 평균, 50·20·30%)', Math.abs(wsc([v(4, 3, 5)], cw) - (4 * .5 + 3 * .2 + 5 * .3)) < EPS],
     ['표준 가중치(60·15·25) 합이 1이고, 4·3·5점이면 4×0.60 + 3×0.15 + 5×0.25 = 4.10', Math.abs(STANDARD_W.c1 + STANDARD_W.c2 + STANDARD_W.c3 - 1) < EPS && Math.abs(wsc([v(4, 3, 5)], STANDARD_W) - 4.1) < EPS],
-    ['위원회 가중치가 각 ⅓이면 동일 가중과 순위가 같음', ['a', 'b', 'c'].every(k => rkEq[k] === rkThird[k])],
-    ['일부 항목이 빠지면 그 항목만 빼고 평균(항목별 유효 인원을 따로 셈)', Math.abs(wsc(part, EQUAL_W) - ((11 / 3 + 4 + 4) / 3)) < EPS && itemStat([4, 5, 2]).n === 3 && itemStat([3, 5]).n === 2],
+    ['위원회가 60·15·25 비율로 입력하면 표준 가중과 순위가 같음', ['a', 'b', 'c'].every(k => rkStd[k] === rkSame[k])],
+    ['일부 항목이 빠지면 그 항목만 빼고 평균(항목별 유효 인원을 따로 셈)', Math.abs(wsc(part, STANDARD_W) - (11 / 3 * 0.60 + 4 * 0.15 + 4 * 0.25)) < EPS && itemStat([4, 5, 2]).n === 3 && itemStat([3, 5]).n === 2],
     ['동점은 같은 순위(1, 1, 3)', ties.x === 1 && ties.y === 1 && ties.z === 3],
-    ['결측을 0점으로 처리하지 않음(빠진 항목이 점수를 낮추지 않음)', Math.abs(wsc([v(5, null, 5), v(5, 5, 5)], EQUAL_W) - 5) < EPS]
+    ['결측을 0점으로 처리하지 않음(빠진 항목이 점수를 낮추지 않음)', Math.abs(wsc([v(5, null, 5), v(5, 5, 5)], STANDARD_W) - 5) < EPS]
   ];
 }
 /* ---------- 표준 가중치 설정 근거(요소별 요약) ---------- */
@@ -1064,9 +1074,9 @@ function viewCalc(){
     return `<tr class="${on ? 'sel' : ''}"><td>${m.main ? `<label><input type="radio" name="wm" data-calc="weightMode" value="${m.k}" ${on ? 'checked' : ''} ${W ? '' : 'disabled'}> <b>${m.name}</b></label>` : `<b>${m.name}</b>`}<div class="small muted">${m.note}</div></td>
       ${IDX.map(c => `<td class="num">${W ? `<div class="wbar"><i style="width:${W[c.id] * 100}%;background:${CCOL[c.id]}"></i></div><b>${fmt(W[c.id] * 100, 1)}%</b>` : '–'}</td>`).join('')}
       <td class="num">${rr ? fmt(spearman(rr, eqR, mids), 2) : '–'}</td><td class="num">${moved == null ? '–' : moved + '개'}</td></tr>`; }).join('');
-  // 순위 변동(동일 → 위원회, 위원회가 없으면 CRITIC)
-  const altK = E.wsets.committee ? 'committee' : 'equal', Walt = E.wsets[altK];
-  const altName = {committee: '위원회 가중', equal: '동일 가중(⅓씩)'}[altK];
+  // 순위 변동(표준 → 위원회). 위원회 가중이 없으면 비교하지 않음
+  const altK = E.wsets.committee ? 'committee' : null, Walt = altK ? E.wsets[altK] : null;
+  const altName = '위원회 가중';
   const altR = Walt ? rankBy(Walt) : null;
   const slopeRows = altR ? mids.map(id => ({id, name: unitById(id).name, a: eqR[id], b: altR[id], why: eqR[id] !== altR[id] ? rankDriver(id, STANDARD_W, Walt) : ''})).sort((x, y) => x.a - y.a) : [];
   const changed = slopeRows.filter(r => r.a !== r.b);
@@ -1096,7 +1106,7 @@ function viewCalc(){
   ${basisCard()}
   <div class="card"><h2>항목 가중치</h2>
     <div class="tbl-wrap"><table class="wt"><thead><tr><th>방법</th>${IDX.map(c => `<th class="num"><i class="sw" style="background:${CCOL[c.id]}"></i>${c.name}</th>`).join('')}<th class="num" data-tip="표준 가중 순위와의 스피어만 순위상관(1이면 같음)">순위 일치도</th><th class="num">순위가 바뀐 업무</th></tr></thead><tbody>${wRows}</tbody></table></div>
-    <p class="muted small">본 분석에는 표준 가중(기본), 동일 가중, 위원회 가중 가운데 하나를 씁니다. 순위 일치도와 '순위가 바뀐 업무'는 표준 가중 순위와 비교한 값입니다. CRITIC·엔트로피는 "가중치를 바꾸면 결론이 달라지는가"를 보는 민감도 비교용입니다. 응답 자료의 변별력과 학교가 중요하게 보는 기준은 서로 다른 정보입니다.</p></div>
+    <p class="muted small">표준 가중(기본) 또는 위원회 가중 가운데 하나를 씁니다. 순위 일치도와 '순위가 바뀐 업무'는 표준 가중 순위와 비교한 값입니다.</p></div>
   <div class="card"><div class="card-h"><h2>위원회 가중치 정하기 (스윙 가중법)</h2><button type="button" class="btn sm" data-act="cm-add">위원 추가</button></div>
     <div class="say">위원회 질문: <b>"다른 두 조건이 같을 때, 어떤 부담이 낮은 수준에서 높은 수준으로 변하면 그 교사에게 다른 업무를 더 많이 덜어 주어야 하는가?"</b></div>
     <ol class="steps small">
@@ -1112,9 +1122,9 @@ function viewCalc(){
     ${cw ? `<div class="row" style="margin-top:10px"><b>평균 가중치(${cw.n}명)</b>${IDX.map(c => `<span class="tag other">${c.name} ${fmt(cw.w[c.id] * 100, 1)}% <span class="muted">(${fmt(cw.range[c.id][0] * 100, 0)}~${fmt(cw.range[c.id][1] * 100, 0)}%)</span></span>`).join('')}</div>` : ''}
     <div class="row small" style="margin-top:8px"><label>채택일 <input type="text" data-cmd="date" value="${esc(S.committee.date || '')}" placeholder="예: 2027-01-15" style="width:130px"></label><span class="muted">위원 점수와 가중치는 이 브라우저에만 저장됩니다. 확정 후 내보내기 파일로 기록을 남기세요.</span></div></div>
   <div class="card"><h2>가중치에 따라 순위가 바뀌는 업무</h2>
-    ${altR ? `<p class="muted small">왼쪽 = 표준 가중(60·15·25), 오른쪽 = ${altName}${altK === 'equal' ? '(위원회 가중이 없어 동일 가중과 비교)' : ''}. 초록 = 순위 상승, 빨강 = 하락, 회색 = 같음. 바뀐 업무는 ${changed.length}개입니다.</p>${slopeSvg(slopeRows, '표준 가중', altName)}
-      ${changed.length ? `<div class="tbl-wrap"><table><thead><tr><th>업무</th><th class="num">표준</th><th class="num">${altK === 'committee' ? '위원회' : '동일'}</th><th>변화를 일으킨 요소</th></tr></thead><tbody>${changed.map(r => `<tr class="click" data-unit="${r.id}"><td>${esc(r.name)}</td><td class="num">${r.a}</td><td class="num"><b>${r.b}</b></td><td class="small">${esc(r.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-      <p class="muted small">실제 응답을 다시 분석하기 전에는 변화 폭을 확정하지 않습니다.</p>` : '<p class="muted">비교할 가중치가 없습니다.</p>'}</div>
+    ${altR ? `<p class="muted small">왼쪽 = 표준 가중(60·15·25), 오른쪽 = ${altName}. 초록 = 순위 상승, 빨강 = 하락, 회색 = 같음. 바뀐 업무는 ${changed.length}개입니다.</p>${slopeSvg(slopeRows, '표준 가중', altName)}
+      ${changed.length ? `<div class="tbl-wrap"><table><thead><tr><th>업무</th><th class="num">표준</th><th class="num">위원회</th><th>변화를 일으킨 요소</th></tr></thead><tbody>${changed.map(r => `<tr class="click" data-unit="${r.id}"><td>${esc(r.name)}</td><td class="num">${r.a}</td><td class="num"><b>${r.b}</b></td><td class="small">${esc(r.why)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      <p class="muted small">실제 응답을 다시 분석하기 전에는 변화 폭을 확정하지 않습니다.</p>` : '<p class="muted">위원회 가중치를 입력하면 표준 가중과 순위를 비교합니다.</p>'}</div>
   <div class="card"><h2>기존 산출 결과와 비교</h2>
     <p class="muted small">기존 산출 결과 = 응답 시트 '요약'의 점수(기존 설정값 35·20·30·15 — <b>미합의</b>, 시기 포함, 절사평균, 주요·기타 통합 서열). 기존 결과는 바꾸지 않고 나란히 보여 줍니다.</p>
     <div class="tbl-wrap"><table><thead><tr><th>업무</th><th></th><th class="num">기존 점수</th><th class="num">기존 순위(전체)</th><th class="num">신규 곤란도 점수</th><th class="num">신규 순위(유형 안)</th><th class="num">신규 산출 인원</th></tr></thead><tbody>${cmpRows}</tbody></table></div></div>
@@ -1123,7 +1133,6 @@ function viewCalc(){
   <div class="card"><h2>참고 근거</h2><ul class="small refs">
     <li>영국 정부 다기준 의사결정 지침(스윙 가중법) — <a href="https://analysisfunction.civilservice.gov.uk/policy-store/an-introductory-guide-to-mcda/" target="_blank" rel="noopener">Government Analysis Function, An Introductory Guide to MCDA</a></li>
     <li>OECD·JRC, 복합지표 작성 지침(결측 처리·가중치·집계 방법에 따른 결론 변화 검토) — <a href="https://doi.org/10.1787/9789264043466-en" target="_blank" rel="noopener">Handbook on Constructing Composite Indicators</a></li>
-    <li>CRITIC 원 연구(기준별 변동성과 기준 간 상관 활용, 학교 인사 요소의 중요도를 정한 연구는 아님) — <a href="https://doi.org/10.1016/0305-0548(94)00059-H" target="_blank" rel="noopener">Diakoulaki 외, 1995</a></li>
     <li>국내 교원 업무량 연구(직무 분류와 시간 자료) — <a href="https://www.earticle.net/Article/A178263" target="_blank" rel="noopener">정영수 외, 2012</a></li>
   </ul></div>`;
 }
@@ -1671,9 +1680,9 @@ document.addEventListener('click', e => {
   const tEl = e.target;
   if (menu && !tEl.closest('.menu') && !tEl.closest('[data-item]')) { menu = null; renderLayer(); if (!tEl.closest('[data-act],[data-tab],[data-sec],[data-unit],[data-seat]')) return; }
   if (tEl.closest('[data-close]') && !tEl.closest('.modal')) { modal = null; return renderLayer(); }
-  const tb = tEl.closest('[data-tab]'); if (tb && !tb.disabled){ tab = tb.dataset.tab; menu = null; render(); window.scrollTo(0, 0); return; }
-  const sec = tEl.closest('[data-sec]'); if (sec){ aSec = sec.dataset.sec; return render(); }
-  const kd = tEl.closest('[data-kind]'); if (kd){ kind = kd.dataset.kind; cmp.clear(); levelFilter = 0; return render(); }
+  const tb = tEl.closest('[data-tab]'); if (tb && !tb.disabled){ const ti = k => TABS.findIndex(x => x[0] === k); slideDir = Math.sign(ti(tb.dataset.tab) - ti(tab)); tab = tb.dataset.tab; menu = null; render(); window.scrollTo(0, 0); return; }
+  const sec = tEl.closest('[data-sec]'); if (sec){ const so = ['rank', 'viz', 'dept', 'feat']; slideDir = Math.sign(so.indexOf(sec.dataset.sec) - so.indexOf(aSec)); aSec = sec.dataset.sec; return render(); }
+  const kd = tEl.closest('[data-kind]'); if (kd){ slideDir = kd.dataset.kind === kind ? 0 : kd.dataset.kind === 'other' ? 1 : -1; kind = kd.dataset.kind; cmp.clear(); levelFilter = 0; return render(); }
   const lf = tEl.closest('[data-lvf]'); if (lf){ const k = +lf.dataset.lvf; levelFilter = k && levelFilter !== k ? k : 0; if (aSec !== 'rank') aSec = 'rank'; return render(); }
   const ck = tEl.closest('[data-cmp]'); if (ck) return;   // 체크박스는 change에서 처리
   const add = tEl.closest('[data-cmpadd]'); if (add){ cmp.add(add.dataset.cmpadd); render(); return; }
