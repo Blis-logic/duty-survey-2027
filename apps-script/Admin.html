@@ -1307,12 +1307,14 @@ const STAFF_TOTAL = 11;
 const DEFAULT_DEPT = {A1:'교무기획부', A2:'교무기획부', A3:'교무기획부', B1:'교육과정부', B2:'온라인공동교육과정부', B3:'온라인공동교육과정부', C0:'교육과정부', C1:'교육과정부', C2:'교무기획부'};
 // 반드시 이 부서에 두는 업무(협의 결정). 키는 data/tasks.js의 업무 단위 ID
 const FIXED = {U24:'온라인공동교육과정부', U29:'온라인공동교육과정부', U07:'교무기획부', U02:'교무기획부', U12:'교무기획부', U19:'교육과정부', U20:'교육과정부'};
+// 반드시 그 부서 부장에게 주는 업무
+const FIXED_HEAD = {U24:'온라인공동교육과정부'};
 const EVAL_UNIT = 'U35';   // 평가: 교육과정 영역 / 온라인공동교육과정 영역으로 나눠 배정
 const BONUS = [
   {k:'vac', name:'방학 근무', pts:0.15}, {k:'acc', name:'예산·회계', pts:0.2}, {k:'law', name:'법정·감사', pts:0.2},
   {k:'ext', name:'외부 대응', pts:0.1}, {k:'new', name:'신설 첫해', pts:0.2}
 ];
-const TABS = [['load','결과 불러오기'],['people','제출 현황'],['analysis','결과 분석'],['plan','2027 편성'],['output','분장표 출력']];
+const TABS = [['load','결과 불러오기'],['people','제출 현황'],['analysis','결과 분석'],['calc','계산 기준'],['plan','2027 편성'],['output','분장표 출력']];
 const PLAN_KEY = 'duty-admin-plan-v2', RES_KEY = 'duty-admin-results-v1', TOKEN_KEY = 'duty-admin-token';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1398,8 +1400,8 @@ const pText = p => p < .001 ? 'p < 0.001' : 'p = ' + p.toFixed(3);
 let R = store.get(RES_KEY);
 let AUTH = store.get(TOKEN_KEY) || store.get(TOKEN_KEY, sessionStorage);   // {token, id, expires}
 let hasAccount = null;     // 서버에 관리자 계정이 있는지(null = 아직 모름)
-let tab = R ? 'analysis' : 'load', aSec = 'dept', loginMode = 'login';
-let rankFilter = 'all';
+let tab = R ? 'analysis' : 'load', aSec = 'rank', loginMode = 'login';
+let kind = 'major';   // 결과 분석 지표: major(주요) · other(기타) · all(통합)
 const cmp = new Set();
 let modal = null;          // {type:'unit', id} | {type:'cmp'}
 let menu = null;           // 편성 화면 업무 메뉴 {key, x, y}
@@ -1411,35 +1413,194 @@ function defaultStaff(){
 }
 const P = Object.assign({
   staff: defaultStaff(), assign: {}, manual: {}, deptOf: {}, split: {}, bonus: {},
-  bonusPts: Object.fromEntries(BONUS.map(b => [b.k, b.pts])), bonusCap: 0.5, headLoad: 0, hoursCoef: 0, evalShare: 50, keepManual: true
+  bonusPts: Object.fromEntries(BONUS.map(b => [b.k, b.pts])), bonusCap: 0.5, hoursCoef: 0, evalShare: 50, keepManual: true,
+  headDutyMul: [2, 2, 1], custom: {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false}
 }, store.get(PLAN_KEY) || {});
+if (!P.headDutyMul) P.headDutyMul = [2, 2, 1];
+if (!P.custom) P.custom = {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false};
 const savePlan = () => store.set(PLAN_KEY, P);
 
 /* =========================================================
    결과 해석
    ========================================================= */
+/* ---------------------------------------------------------
+   곤란도 계산 기준
+   이 설정은 분석 도구 안에서만 쓴다. 설문 화면·응답 시트·서버의 요약 계산은 바꾸지 않는다.
+   --------------------------------------------------------- */
+let CACHE = null;   // 결과·계산 기준이 바뀔 때만 다시 계산
+const CALC_KEY = 'duty-admin-calc-v2';
+const MAJOR_CRITS = D.criteria.filter(c => c.scope === 'major');
+const PC = D.criteria.find(c => c.type === 'periods');
+const SEM = PC ? PC.periods.filter(p => p.kind !== 'vacation').map(p => p.name) : [];
+const CALC_DEFAULT = {weights: Object.fromEntries(MAJOR_CRITS.map(c => [c.id, c.weight])), period: 'ratio', trim: 0.1, otherMode: 'impute', kappa: 0.8, weightMode: 'combo'};
+const S = Object.assign({}, CALC_DEFAULT, store.get(CALC_KEY) || {});
+S.weights = Object.assign({}, CALC_DEFAULT.weights, S.weights || {});
+const saveCalc = () => { store.set(CALC_KEY, S); CACHE = null; };
+const avgOf = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+/** 절사평균: 10명 이상이면 위·아래 trim 비율만큼 뺀 평균 */
+function trimMean(xs, trim = S.trim){
+  const n = xs.length; if (!n) return null;
+  const s = [...xs].sort((a, b) => a - b), cut = n >= 10 ? Math.floor(n * trim) : 0;
+  return avgOf(s.slice(cut, n - cut));
+}
+/** 항목 하나를 1~5점으로. 시기 항목은 '학기 중 6개 시기 가운데 바쁜 시기의 비율'(0~1)을 1~5로 옮긴다 */
+function critValue(v, c){
+  if (c.type === 'periods' && S.period !== 'legacy'){
+    if (v.s[c.id] == null && !v.p.length) return null;
+    const k = v.p.filter(n => SEM.includes(n)).length;
+    return 1 + 4 * (SEM.length ? k / SEM.length : 0);
+  }
+  return v.s[c.id] == null ? null : +v.s[c.id];
+}
+/* ----- 항목 가중치 정하는 방법 -----
+   agreed : 협의로 정한 값(직접 입력)
+   equal  : 동일 가중(Raw NASA-TLX 방식)
+   critic : CRITIC(Diakoulaki 외, 1995) — 업무 간 변별력(표준편차)과 다른 항목과의 중복 정도(상관)로 정하는 객관 가중치
+   entropy: 엔트로피 가중치 — 업무 간 값이 고르게 퍼진 정도(정보량)로 정하는 객관 가중치
+   combo  : 결합 가중치 = 협의 × CRITIC 을 다시 합 1로 맞춤(주관·객관 결합 가중법) */
+const W_METHODS = [
+  {k:'combo',   name:'결합(협의 × CRITIC)', note:'권장 · 협의한 중요도와 응답 데이터의 정보량을 함께 반영'},
+  {k:'critic',  name:'CRITIC(객관)', note:'응답 데이터만으로 계산 · 업무 간 차이가 크고 다른 항목과 겹치지 않는 항목일수록 큼'},
+  {k:'entropy', name:'엔트로피(객관)', note:'응답 데이터만으로 계산 · 업무마다 값이 고르지 않을수록 큼(작은 차이에 민감)'},
+  {k:'equal',   name:'동일 가중', note:'네 항목을 똑같이(Raw TLX 방식)'},
+  {k:'agreed',  name:'협의 가중치', note:'직접 입력한 값(처음 값 .35/.20/.30/.15)'}
+];
+const normW = o => { const t = Object.values(o).reduce((a, b) => a + (+b || 0), 0) || 1; return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, (+v || 0) / t])); };
+const pearson = (a, b) => { const ma = avgOf(a), mb = avgOf(b); let n = 0, x = 0, y = 0; a.forEach((v, i) => { n += (v - ma) * (b[i] - mb); x += (v - ma) ** 2; y += (b[i] - mb) ** 2; }); return x && y ? n / Math.sqrt(x * y) : 0; };
+/** 업무×항목 표(값 0~1)로 객관 가중치를 계산한다. 업무가 3개 미만이거나 차이가 전혀 없으면 null */
+function objectiveWeights(M){
+  const ids = MAJOR_CRITS.map(c => c.id), m = M.length;
+  if (m < 3) return null;
+  const col = j => M.map(r => r[j]);
+  // CRITIC: 열마다 최소-최대 정규화 → 표준편차 σ, 상관 r → C = σ·Σ(1−r)
+  const Z = ids.map((_, j) => { const c = col(j), lo = Math.min(...c), hi = Math.max(...c); return c.map(v => hi > lo ? (v - lo) / (hi - lo) : 0); });
+  const sd = Z.map(z => { const mu = avgOf(z); return Math.sqrt(z.reduce((a, v) => a + (v - mu) ** 2, 0) / (m - 1)); });
+  const C = ids.map((_, j) => sd[j] * ids.reduce((a, __, k) => a + (k === j ? 0 : 1 - pearson(Z[j], Z[k])), 0));
+  const cs = C.reduce((a, b) => a + b, 0);
+  // 엔트로피: p = x/Σx, e = −Σ p ln p / ln m, d = 1 − e
+  const d = ids.map((_, j) => { const c = col(j).map(v => v + 1e-6), t = c.reduce((a, b) => a + b, 0); return 1 + c.reduce((a, v) => a + (v / t) * Math.log(v / t), 0) / Math.log(m); });
+  const ds = d.reduce((a, b) => a + b, 0);
+  if (!(cs > 0)) return null;
+  return {critic: Object.fromEntries(ids.map((k, j) => [k, C[j] / cs])), entropy: ds > 0 ? Object.fromEntries(ids.map((k, j) => [k, d[j] / ds])) : null, sd, Z};
+}
+/** 한 사람이 매긴 주요 업무 강도(1~5) = 항목별 0~1 점수의 가중 평균을 1~5로 */
+function majorValue(v, W = S.weights){
+  let ws = 0, sum = 0;
+  MAJOR_CRITS.forEach(c => {
+    const w = +W[c.id] || 0, x = critValue(v, c);
+    if (!w || x == null) return;
+    ws += w; sum += w * (x - 1) / 4;
+  });
+  return ws ? 1 + 4 * sum / ws : null;
+}
+/*
+ * 기타 업무 보정: 결측 항목 대체(회귀 대체)
+ * 기타 업무는 '종합 곤란도' 한 문항만 묻고 4개 항목(업무량·난이도·책임·시기)은 묻지 않았다 → 4개 항목을 결측치로 본다.
+ * 같은 응답자들이 주요 업무에서 답한 자료로 "리커트 항목 평균 h(0~1)가 이만할 때 각 항목은 보통 얼마인가"를
+ * 항목마다 최소제곱 회귀 xⱼ = aⱼ + bⱼ·h 로 구하고, 기타 업무 응답(종합 점수 → h)에 적용해 4개 항목을 채운 뒤
+ * 주요 업무와 같은 가중치로 합성한다. 그러면 기타 업무도 주요 업무와 같은 식·같은 가중치로 계산된다.
+ * 가정: 종합 곤란도는 리커트 항목 평균과 같은 뜻으로 답했고, 항목 사이의 관계는 주요·기타 업무에서 비슷하다.
+ */
+function fitImpute(V){
+  const LIK = MAJOR_CRITS.filter(c => c.type !== 'periods'), pts = Object.fromEntries(MAJOR_CRITS.map(c => [c.id, []]));
+  units.filter(u => u.major && V[u.id]).forEach(u => V[u.id].forEach(v => {
+    const lk = LIK.map(c => critValue(v, c)).filter(x => x != null);
+    if (!lk.length) return;
+    const h = avgOf(lk.map(x => (x - 1) / 4));
+    MAJOR_CRITS.forEach(c => { const y = critValue(v, c); if (y != null) pts[c.id].push([h, (y - 1) / 4]); });
+  }));
+  const fit = {};
+  for (const c of MAJOR_CRITS){
+    const p = pts[c.id]; if (p.length < 10) return null;
+    const mh = avgOf(p.map(q => q[0])), my = avgOf(p.map(q => q[1]));
+    let sxy = 0, sxx = 0, syy = 0; p.forEach(([x, y]) => { sxy += (x - mh) * (y - my); sxx += (x - mh) ** 2; syy += (y - my) ** 2; });
+    const b = sxx ? sxy / sxx : 0;
+    fit[c.id] = {a: my - b * mh, b, r2: sxx && syy ? sxy * sxy / (sxx * syy) : 0, n: p.length, my};
+  }
+  return fit;
+}
+function imputeOther(c0, fit, W){
+  const h = (c0 - 1) / 4;
+  let ws = 0, sum = 0;
+  MAJOR_CRITS.forEach(c => { const w = +W[c.id] || 0; if (!w) return; ws += w; sum += w * Math.max(0, Math.min(1, fit[c.id].a + fit[c.id].b * h)); });
+  return ws ? 1 + 4 * sum / ws : c0;
+}
+function summaryRow(uid){
+  const h = R.summary.head, row = R.summary.rows.find(x => x[0] === uid);
+  return name => { const i = h.indexOf(name); return !row || i < 0 ? null : row[i]; };
+}
+/**
+ * 1) 주요 업무와 기타 업무를 따로 계산한다(주요: 4개 항목 합성, 기타: 종합 1개 항목).
+ * 2) 기타 업무는 한 문항 평가라 점수가 양 끝으로 치우치기 쉽고, 맡는 일의 규모도 작다.
+ *    그래서 기타 업무 점수를 1점 기준으로 κ배 줄여, 가장 높은 기타 업무가 기준(주요 업무 최솟값 등)을 넘지 않게 맞춘다.
+ */
+function engine(){
+  if (CACHE && CACHE.R === R) return CACHE;
+  const V = R.vectors || null, E = {R, units: {}, kappa: 1, anchor: null, legacy: !V};
+  // 항목 가중치: 업무별 항목 평균(0~1) 표로 객관 가중치를 계산하고, 고른 방법의 가중치를 쓴다
+  const agreed = normW(S.weights);
+  E.matrixUnits = V ? units.filter(u => u.major && V[u.id] && V[u.id].length) : [];
+  E.matrix = E.matrixUnits.map(u => MAJOR_CRITS.map(c => { const a = V[u.id].map(v => critValue(v, c)).filter(x => x != null); return a.length ? (avgOf(a) - 1) / 4 : 0; }));
+  const ow = objectiveWeights(E.matrix);
+  E.wsets = {agreed, equal: normW(Object.fromEntries(MAJOR_CRITS.map(c => [c.id, 1])))};
+  if (ow){ E.wsets.critic = ow.critic; if (ow.entropy) E.wsets.entropy = ow.entropy; E.wsets.combo = normW(Object.fromEntries(MAJOR_CRITS.map(c => [c.id, agreed[c.id] * ow.critic[c.id]]))); E.critSd = ow.sd; }
+  E.wMode = E.wsets[S.weightMode] ? S.weightMode : 'agreed';
+  E.W = E.wsets[E.wMode];
+  units.forEach(u => {
+    const get = summaryRow(u.id), vec = V && V[u.id];
+    const crit = {};
+    let base = [], critRaw = {};
+    if (u.major){
+      if (vec){
+        base = vec.map(v => majorValue(v, E.W)).filter(x => x != null);
+        MAJOR_CRITS.forEach(c => { const a = vec.map(v => critValue(v, c)).filter(x => x != null); critRaw[c.id] = a; if (a.length) crit[c.id] = avgOf(a); });
+      } else {   // 예전 결과 파일: 서버가 계산한 1인 점수를 그대로 쓴다
+        base = ((R.raw || {})[u.id] || []).slice(); critRaw = (R.critRaw || {})[u.id] || {};
+        (R.criteria || []).forEach(c => { const v = get(c.name + ' 평균'); if (v !== '' && v != null) crit[c.id] = +v; });
+      }
+    } else {
+      base = vec ? vec.map(v => v.s.c0).filter(x => x != null).map(Number) : (((R.critRaw || {})[u.id] || {}).c0 || (R.raw || {})[u.id] || []).slice();
+      if (base.length) crit.c0 = avgOf(base);
+    }
+    const vac = get('방학 근무 응답률'), old = get('곤란도 점수(절사평균)');
+    E.units[u.id] = {u, base, crit, critRaw, baseScore: trimMean(base), legacyScore: old === '' || old == null ? null : +old,
+      vacRate: vac ? parseFloat(vac) : null, comments: +get('의견 수') || 0};
+  });
+  const M = Object.values(E.units).filter(x => x.u.major && x.baseScore != null).map(x => x.baseScore).sort((a, b) => a - b);
+  const O = Object.values(E.units).filter(x => !x.u.major && x.baseScore != null).map(x => x.baseScore);
+  E.otherMode = S.otherMode === 'impute' && !(V && (E.imp = fitImpute(V))) ? 'none' : S.otherMode;
+  let otherFn = v => v;
+  if (E.otherMode === 'impute') otherFn = c0 => imputeOther(c0, E.imp, E.W);
+  else if (E.otherMode === 'manual') E.kappa = Math.max(0, Math.min(1, +S.kappa || 0));
+  else if (E.otherMode !== 'none' && M.length && O.length){
+    E.anchor = E.otherMode === 'min' ? M[0] : E.otherMode === 'q1' ? quantile(M, .25) : quantile(M, .5);
+    const mo = Math.max(...O);
+    E.kappa = mo > E.anchor ? Math.max(0, (E.anchor - 1) / (mo - 1)) : 1;
+  }
+  if (E.otherMode !== 'impute') otherFn = v => 1 + E.kappa * (v - 1);
+  E.otherFn = otherFn;
+  Object.values(E.units).forEach(x => {
+    x.vals = x.u.major ? x.base : x.base.map(otherFn);
+    // 항목별 기여(주요 업무): 강도 − 1 을 항목마다 나눈 값. 막대를 항목 색으로 쌓아 보여 줄 때 쓴다
+    if (x.u.major && V && V[x.u.id]){
+      const ws = MAJOR_CRITS.reduce((a, c) => a + (+E.W[c.id] || 0), 0) || 1;
+      x.contrib = Object.fromEntries(MAJOR_CRITS.map(c => [c.id, x.crit[c.id] == null ? 0 : 4 * (+E.W[c.id] || 0) * (x.crit[c.id] - 1) / 4 / ws]));
+    }
+    x.score = trimMean(x.vals); x.st = describe(x.vals); x.n = x.st.n || 0; x.sd = x.st.n > 1 ? x.st.sd : 0;
+    if (!x.u.major) x.critRaw = {c0: x.base};
+  });
+  const list = units.map(u => ({u, r: E.units[u.id]})).filter(x => x.r.score != null).sort((a, b) => b.r.score - a.r.score);
+  E.list = list; E.n = list.length; E.avg = list.length ? avgOf(list.map(x => x.r.score)) : 3;
+  E.rank = {}; list.forEach((x, i) => E.rank[x.u.id] = i + 1);
+  CACHE = E;
+  return E;
+}
 function resultOf(uid){
   if (!R) return null;
-  const h = R.summary.head, row = R.summary.rows.find(x => x[0] === uid);
-  if (!row) return null;
-  const get = name => { const i = h.indexOf(name); return i < 0 ? null : row[i]; };
-  const crit = {};
-  (R.criteria || []).forEach(c => { const v = get(c.name + ' 평균'); if (v !== '' && v != null) crit[c.id] = +v; });
-  const vac = get('방학 근무 응답률'), sc = get('곤란도 점수(절사평균)');
-  const st = describe((R.raw || {})[uid]);
-  return { n: +get('응답자 수') || 0, score: sc === '' || sc == null ? null : +sc, mean: +get('단순 평균'), sd: +get('표준편차'),
-    crit, vacRate: vac ? parseFloat(vac) : null, comments: +get('의견 수') || 0, st };
+  const x = engine().units[uid];
+  return x && x.base.length ? x : null;
 }
-let CACHE = null;   // 결과가 바뀔 때만 다시 계산
-function analysis(){
-  if (CACHE && CACHE.R === R) return CACHE;
-  const list = units.map(u => ({u, r: resultOf(u.id)})).filter(x => x.r && x.r.score != null);
-  const avg = list.length ? list.reduce((a, x) => a + x.r.score, 0) / list.length : 3;
-  list.sort((a, b) => b.r.score - a.r.score);
-  const rank = {}; list.forEach((x, i) => rank[x.u.id] = i + 1);
-  CACHE = {R, list, avg, rank, n: list.length};
-  return CACHE;
-}
+const analysis = () => engine();
 const tierOf = s => s == null ? null : s >= 3.5 ? 'hi' : s >= 2.75 ? 'mid' : 'lo';
 const TIER = {hi:{name:'고강도', col:'var(--hi)'}, mid:{name:'중강도', col:'var(--mid)'}, lo:{name:'저강도', col:'var(--lo)'}};
 const tierCol = s => s == null ? 'var(--line)' : TIER[tierOf(s)].col;
@@ -1450,7 +1611,7 @@ const FEATS = [
   {k:'load',  ico:'⏱️', name:'업무량 많음',    def:'업무량(시간) 평균 3.5점 이상 · 주요 업무만', test:(u, r) => r.crit.c1 >= 3.5},
   {k:'exp',   ico:'🎓', name:'전문성 필요',    def:'난이도(전문성) 평균 3.5점 이상 · 주요 업무만', test:(u, r) => r.crit.c2 >= 3.5},
   {k:'resp',  ico:'📞', name:'책임·민원 부담', def:'책임·민원 부담 평균 3.5점 이상 · 주요 업무만', test:(u, r) => r.crit.c3 >= 3.5},
-  {k:'peak',  ico:'📅', name:'시기 집중',      def:'시기 집중도 평균 3.0점 이상(학기 중 바쁜 시기가 3곳 이상) · 주요 업무만', test:(u, r) => r.crit.c4 >= 3},
+  {k:'peak',  ico:'📅', name:'시기 집중',      def:'시기 부담 평균 3.0점 이상(학기 중 6개 시기의 절반 이상이 바쁨) · 주요 업무만', test:(u, r) => r.crit.c4 >= 3},
   {k:'vac',   ico:'🏖️', name:'방학 근무',      def:'응답자 절반 이상이 방학 중 근무가 있다고 답함', test:(u, r) => r.vacRate >= 50},
   {k:'split', ico:'⚖️', name:'의견 엇갈림',    def:'표준편차 1.0 이상 · 사람마다 느끼는 부담이 크게 다름(협의 필요)', test:(u, r) => r.sd >= 1},
   {k:'easy',  ico:'🌿', name:'여유 업무',      def:'곤란도 2.75점 미만 · 다른 업무와 묶어 배정하기 좋음', test:(u, r) => r.score < 2.75}
@@ -1599,14 +1760,6 @@ function periodSvg(per, n, pc){
   });
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="바쁜 시기">${g}</svg>`;
 }
-/** 순위 표의 막대(점수) + 95% 신뢰구간 + 전체 평균선 */
-function ciBar(r, avg){
-  const p = v => Math.max(0, Math.min(100, (v - 1) / 4 * 100));
-  const s = r.st;
-  return `<div class="cibar"><span class="bg"></span><span class="fill" style="width:${p(r.score)}%;background:${tierCol(r.score)}"></span>
-    ${s.n > 1 ? `<span class="ci" style="left:${p(s.lo)}%;width:${Math.max(0.5, p(s.hi) - p(s.lo))}%" title="평균의 95% 신뢰구간 ${fmt(s.lo)}~${fmt(s.hi)}"></span>` : ''}
-    <span class="avg" style="left:${p(avg)}%" title="전체 업무 평균 ${fmt(avg)}"></span></div>`;
-}
 
 /* =========================================================
    화면
@@ -1616,7 +1769,7 @@ function render(){
   document.getElementById('src').textContent = R ? `결과: ${R.demo ? '예시 데이터' : R.file ? '파일' : '설문 서버'} · ${new Date(R.generatedAt).toLocaleString('ko-KR')} · 제출 ${R.summary.submissions}명` : '결과를 아직 불러오지 않았습니다';
   document.getElementById('who').innerHTML = loggedIn ? `${esc(AUTH.id)} 로그인 중 <button type="button" class="btn sm" data-act="refresh">결과 새로 고침</button> <button type="button" class="btn sm" data-act="logout">로그아웃</button>` : '';
   document.getElementById('tabs').innerHTML = TABS.map(([k, l]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-tab="${k}" ${k !== 'load' && !R ? 'disabled' : ''}>${l}</button>`).join('');
-  const v = {load:viewLoad, people:viewPeople, analysis:viewAnalysis, plan:viewPlan, output:viewOutput}[tab];
+  const v = {load:viewLoad, people:viewPeople, analysis:viewAnalysis, calc:viewCalc, plan:viewPlan, output:viewOutput}[tab];
   const y = window.scrollY;
   document.getElementById('main').innerHTML = v();
   window.scrollTo(0, y);
@@ -1699,71 +1852,184 @@ function viewPeople(){
     ${AUTH ? resetCard() : ''}`;
 }
 
+/** 사람별 응답 묶음이 없는 결과일 때, 어디서 온 결과인지에 따라 해결 방법을 안내한다 */
+function legacyNotice(){
+  if (!engine().legacy) return '';
+  const how = R.demo ? '예전 버전에서 만든 <b>예시 데이터</b>입니다. <b>결과 불러오기 &gt; 예시 데이터로 연습</b>을 다시 누르면 새 계산이 적용됩니다.'
+    : R.file ? '예전 버전에서 저장한 <b>결과 파일</b>입니다. 새 버전 응답 서버에서 결과를 다시 받아야 새 계산이 적용됩니다.'
+    : '<b>응답 서버가 아직 이전 버전</b>이라 사람별 응답 묶음을 보내지 않습니다. 응답 서버에 새 버전을 반영한 뒤 <b>결과 새로 고침</b>을 누르면 적용됩니다(설문과 응답은 그대로).';
+  return `<div class="notice warn">이 결과에는 사람별 항목 응답 묶음이 없어 <b>가중치, 새 시기 계산, 기타 업무 보정이 적용되지 않고</b> 이전 방식 점수로 보입니다. ${how}</div>`;
+}
 /* ---------- 결과 분석 ---------- */
+const KINDS = [['major', '주요 지표 (주요 업무 · 4개 항목 합성)'], ['other', '기타 지표 (기타 업무 · 종합 1개 항목)'], ['all', '통합 지표 (주요 + 기타, 같은 척도로 보정)']];
+const CCOL = {c1:'#2a78d6', c2:'#8b5cf6', c3:'#eb6834', c4:'#1baf7a'};
+/**
+ * 고른 지표로 볼 업무 목록과 값.
+ *   major: 주요 업무의 합성 곤란도
+ *   other: 기타 업무의 응답 점수(1개 문항, 보정 전) — 기타 업무끼리 비교
+ *   all  : 모든 업무의 최종 곤란도(기타 업무는 보정 후) — 편성에 쓰는 값
+ */
+function kindView(k = kind){
+  const E = engine();
+  const list = units.filter(u => k === 'all' || (k === 'major') === !!u.major).map(u => {
+    const r = E.units[u.id]; if (!r || r.score == null) return {u, r: null, val: null, st: {n: 0}};
+    return k === 'other' ? {u, r, val: r.baseScore, st: describe(r.base)} : {u, r, val: r.score, st: r.st};
+  });
+  const scored = list.filter(x => x.val != null).sort((a, b) => b.val - a.val);
+  const rank = {}; scored.forEach((x, i) => rank[x.u.id] = i + 1);
+  return {k, list: scored.concat(list.filter(x => x.val == null)), scored, rank, avg: scored.length ? avgOf(scored.map(x => x.val)) : 3,
+    label: KINDS.find(x => x[0] === k)[1].split(' (')[0]};
+}
 function viewAnalysis(){
-  const A = analysis();
-  const hi = A.list.filter(x => tierOf(x.r.score) === 'hi').length, above = A.list.filter(x => x.r.st.n > 1 && x.r.st.lo > A.avg).length;
-  const split = A.list.filter(x => x.r.sd >= 1).length;
-  const head = `<div class="stats">
+  const K = kindView(), sc = K.scored;
+  const hi = sc.filter(x => tierOf(x.val) === 'hi').length, above = sc.filter(x => x.st.n > 1 && x.st.lo > K.avg).length;
+  const split = sc.filter(x => x.st.n > 1 && x.st.sd >= 1).length;
+  const head = `${legacyNotice()}
+    <div class="row" style="margin-bottom:12px"><label class="row" style="gap:6px"><b>지표</b>
+      <select data-ui="kind" aria-label="지표 선택" style="font-weight:700">${KINDS.map(([k, l]) => `<option value="${k}" ${kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <span class="muted small">${kind === 'major' ? '주요 업무끼리 비교합니다.' : kind === 'other' ? '기타 업무끼리, 응답 점수 그대로 비교합니다(보정 전).' : '편성에 쓰는 최종 점수입니다. 기타 업무는 계산 기준 탭의 방식으로 보정한 값입니다.'}</span></div>
+    <div class="stats">
       <div class="stat"><b>${R.summary.submissions}명</b><span>제출 인원</span></div>
-      <div class="stat"><b>${fmt(A.avg)}</b><span>업무 곤란도 평균(1~5점)</span></div>
-      <div class="stat"><b style="color:var(--hi)">${hi}개</b><span>🔥 고강도 업무(3.5점 이상)</span></div>
-      <div class="stat"><b>${above}개</b><span>▲ 평균보다 확실히 높은 업무</span></div>
-      <div class="stat"><b>${split}개</b><span>⚖️ 의견이 엇갈리는 업무</span></div>
+      <div class="stat"><b>${sc.length}개</b><span>${K.label} 업무 수</span></div>
+      <div class="stat"><b>${fmt(K.avg)}</b><span>${K.label} 평균(1~5점)</span></div>
+      <div class="stat"><b style="color:var(--hi)">${hi}개</b><span>🔥 3.5점 이상</span></div>
+      <div class="stat"><b>${above}개</b><span>▲ 평균보다 확실히 높음</span></div>
+      <div class="stat"><b>${split}개</b><span>⚖️ 의견이 엇갈림</span></div>
     </div>
-    <div class="seg" role="tablist">${[['dept','부서별'],['rank','곤란도 순위'],['feat','특징별']].map(([k, l]) => `<button type="button" role="tab" class="${aSec === k ? 'on' : ''}" data-sec="${k}">${l}</button>`).join('')}</div>
+    <div class="seg" role="tablist">${[['rank', '곤란도 순위'], ['viz', '한눈에 보기(그래프)'], ['dept', '부서별'], ['feat', '특징별']].map(([k, l]) => `<button type="button" role="tab" class="${aSec === k ? 'on' : ''}" data-sec="${k}">${l}</button>`).join('')}</div>
     <div class="legend"><span><span class="dot" style="background:var(--hi)"></span>고강도 3.5점 이상</span><span><span class="dot" style="background:var(--mid)"></span>중강도 2.75~3.5</span><span><span class="dot" style="background:var(--lo)"></span>저강도 2.75 미만</span>
       ${FEATS.filter(f => f.k !== 'easy').map(f => `<span title="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</span>`).join('')}</div>`;
-  return head + (aSec === 'dept' ? secDept(A) : aSec === 'rank' ? secRank(A) : secFeat(A));
+  return head + (aSec === 'dept' ? secDept(K) : aSec === 'viz' ? secViz(K) : aSec === 'feat' ? secFeat(analysis()) : secRank(K));
 }
-function unitCard(u, A){
-  const r = resultOf(u.id), s = r && r.score;
+function unitCard(x, K){
+  const u = x.u, s = x.val;
   return `<button type="button" class="ucard" data-unit="${u.id}" style="--tc:${tierCol(s)}">
     <div class="t"><span class="nm">${esc(u.name)}</span><span class="sc">${fmt(s)}</span></div>
-    <div class="mini"><i style="width:${s ? (s - 1) / 4 * 100 : 0}%"></i><b style="left:${(A.avg - 1) / 4 * 100}%"></b></div>
-    <div class="ft"><span class="tag ${u.major ? 'major' : 'other'}">${u.major ? '주요' : '기타'}</span>${s != null ? `<span class="tag ${tierOf(s)}">${TIER[tierOf(s)].name}</span><span>${A.rank[u.id]}위</span>` : '<span>응답 없음</span>'}<span class="sp"></span>${featIcons(u.id)}</div></button>`;
+    <div class="mini"><i style="width:${s ? (s - 1) / 4 * 100 : 0}%"></i><b style="left:${(K.avg - 1) / 4 * 100}%"></b></div>
+    <div class="ft"><span class="tag ${u.major ? 'major' : 'other'}">${u.major ? '주요' : '기타'}</span>${s != null ? `<span class="tag ${tierOf(s)}">${TIER[tierOf(s)].name}</span><span>${K.rank[u.id]}위</span>` : '<span>응답 없음</span>'}<span class="sp"></span>${featIcons(u.id)}</div></button>`;
 }
-function secDept(A){
-  return `<p class="muted">2026학년도 부서별로 업무를 나눴습니다. 카드 색은 강도, 막대의 검은 선은 전체 업무 평균입니다. <b>카드를 누르면</b> 그래프와 통계가 나옵니다.</p>
+function secDept(K){
+  const group = (xs, title) => xs.length ? `<div class="small" style="font-weight:700;color:var(--muted);margin:4px 2px 0">${title} ${xs.length}개</div>${xs.map(x => unitCard(x, K)).join('')}` : '';
+  return `<p class="muted">2026학년도 부서별로 나누고, 부서 안에서 <b>주요 업무와 기타 업무를 따로</b> 묶었습니다. 막대의 검은 선은 ${K.label} 평균입니다. <b>카드를 누르면</b> 그래프와 통계가 나옵니다.</p>
   <div class="cols">${DEPT26.map((d, i) => {
-    const us = units.filter(u => dept26(u) === d).sort((a, b) => (resultOf(b.id)?.score ?? -1) - (resultOf(a.id)?.score ?? -1));
-    const sc = us.map(u => resultOf(u.id)?.score).filter(v => v != null), avg = sc.length ? sc.reduce((a, b) => a + b, 0) / sc.length : null;
+    const xs = K.list.filter(x => dept26(x.u) === d), sc = xs.filter(x => x.val != null).map(x => x.val);
     return `<div class="col" style="--c:${DCOL[i]};--cs:${DSOFT[i]}"><div class="col-h"><h3>${d}${d === '교육연구정보부' ? ' <span class="small muted">(2027 폐지)</span>' : ''}</h3>
-      <div class="sub">업무 ${us.length}개 · 평균 곤란도 <b>${fmt(avg)}</b> · 🔥 고강도 ${sc.filter(v => v >= 3.5).length}개 · 합계 ${fmt(sc.reduce((a, b) => a + b, 0), 1)}</div></div>
-      <div class="col-b">${us.map(u => unitCard(u, A)).join('')}</div></div>`;
+      <div class="sub">업무 ${xs.length}개 · 평균 <b>${fmt(sc.length ? avgOf(sc) : null)}</b> · 🔥 ${sc.filter(v => v >= 3.5).length}개 · 합계 ${fmt(sc.reduce((a, b) => a + b, 0), 1)}</div></div>
+      <div class="col-b">${group(xs.filter(x => x.u.major), '주요 업무')}${group(xs.filter(x => !x.u.major), '기타 업무')}${xs.length ? '' : '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
   }).join('')}</div>`;
 }
-function secRank(A){
-  const all = units.map(u => ({u, r: resultOf(u.id)})).sort((a, b) => (b.r?.score ?? -1) - (a.r?.score ?? -1))
-    .filter(x => rankFilter === 'all' || (rankFilter === 'major') === !!x.u.major);
-  const rows = all.map(({u, r}) => {
-    const s = r?.score, d = dept26(u);
+/** 순위 막대: 주요 지표는 항목별 기여를 색으로 쌓고, 그 밖에는 한 색 막대. 신뢰구간·평균선 함께 */
+function rankBar(x, K){
+  const p = v => Math.max(0, Math.min(100, (v - 1) / 4 * 100)), s = x.st;
+  let fill;
+  if (K.k === 'major' && x.r.contrib){
+    const tot = Object.values(x.r.contrib).reduce((a, b) => a + b, 0) || 1, span = x.val - 1;
+    let left = 0;
+    fill = MAJOR_CRITS.map(c => { const w = (x.r.contrib[c.id] / tot) * span / 4 * 100; const h = `<span class="fill" style="left:${left}%;width:${Math.max(0, w)}%;background:${CCOL[c.id]};border-radius:0" title="${esc(c.name)} 기여 ${fmt(x.r.contrib[c.id] / tot * span)}점"></span>`; left += w; return h; }).join('');
+  } else fill = `<span class="fill" style="width:${p(x.val)}%;background:${tierCol(x.val)}"></span>`;
+  return `<div class="cibar"><span class="bg"></span>${fill}
+    ${s.n > 1 ? `<span class="ci" style="left:${p(s.lo)}%;width:${Math.max(0.5, p(s.hi) - p(s.lo))}%" title="평균의 95% 신뢰구간 ${fmt(s.lo)}~${fmt(s.hi)}"></span>` : ''}
+    <span class="avg" style="left:${p(K.avg)}%" title="${K.label} 평균 ${fmt(K.avg)}"></span></div>`;
+}
+function secRank(K){
+  const rows = K.list.map(x => {
+    const u = x.u, s = x.val, d = dept26(u);
     return `<tr class="click" data-unit="${u.id}">
-      <td class="no">${s != null ? A.rank[u.id] : '-'}</td>
+      <td class="no">${s != null ? K.rank[u.id] : '-'}</td>
       <td><input type="checkbox" data-cmp="${u.id}" ${cmp.has(u.id) ? 'checked' : ''} ${!cmp.has(u.id) && cmp.size >= 3 ? 'disabled' : ''} aria-label="비교에 넣기" title="비교에 넣기(최대 3개)"></td>
-      <td><b>${esc(u.name)}</b><div class="small muted"><span class="dot" style="background:${DCOL[DEPT26.indexOf(d)]}"></span>${d} · ${u.major ? '주요' : '기타'} · 응답 ${r ? r.n : 0}명</div></td>
-      <td class="bars">${r && s != null ? ciBar(r, A.avg) : '<span class="muted small">응답 없음</span>'}</td>
+      <td><b>${esc(u.name)}</b><div class="small muted"><span class="dot" style="background:${DCOL[DEPT26.indexOf(d)]}"></span>${d} · ${u.major ? '주요' : '기타'} · 응답 ${x.st.n || 0}명${K.k === 'other' && x.r ? ` · 편성 점수 ${fmt(x.r.score)}` : ''}</div></td>
+      <td class="bars">${s != null ? rankBar(x, K) : '<span class="muted small">응답 없음</span>'}</td>
       <td class="num"><b style="font-size:17px;color:${tierCol(s)}">${fmt(s)}</b></td>
       <td>${s != null ? `<span class="tag ${tierOf(s)}">${TIER[tierOf(s)].name}</span>` : ''}</td>
       <td>${featIcons(u.id)}</td></tr>`;
   }).join('');
-  return `<div class="card"><div class="row" style="margin-bottom:6px"><h2 style="margin:0">곤란도 높은 순</h2><span class="sp"></span>
-      <select data-ui="rankFilter" aria-label="업무 종류"><option value="all" ${rankFilter === 'all' ? 'selected' : ''}>전체 업무</option><option value="major" ${rankFilter === 'major' ? 'selected' : ''}>주요 업무</option><option value="other" ${rankFilter === 'other' ? 'selected' : ''}>기타 업무</option></select></div>
-    <p class="muted">막대 = 곤란도 점수(절사평균), 검은 가로선 = 평균의 95% 신뢰구간, 점선 = 전체 업무 평균(${fmt(A.avg)}). 신뢰구간이 점선보다 완전히 오른쪽이면 "평균보다 확실히 높은" 업무입니다. <b>줄을 누르면 자세히</b>, 왼쪽 칸을 체크하면 2~3개를 비교합니다.</p>
+  return `<div class="card"><h2>${K.label} · 곤란도 높은 순</h2>
+    <p class="muted">${K.k === 'major' ? `막대 색 = 곤란도를 만든 항목별 몫(${MAJOR_CRITS.map(c => `<span style="color:${CCOL[c.id]}">■</span> ${esc(c.name.replace(/\(.*\)/, ''))}`).join(' ')}). ` : '막대 = 곤란도 점수(절사평균). '}검은 가로선 = 평균의 95% 신뢰구간, 점선 = ${K.label} 평균(${fmt(K.avg)}). 신뢰구간이 점선보다 완전히 오른쪽이면 "평균보다 확실히 높은" 업무입니다. <b>줄을 누르면 자세히</b>, 왼쪽 칸을 체크하면 2~3개를 비교합니다.</p>
     <div style="overflow-x:auto"><table class="rank"><tbody>${rows}</tbody></table></div></div>
     ${cmp.size ? `<div class="cmpbar"><span>비교할 업무 ${cmp.size}개: ${[...cmp].map(id => esc(unitById(id)?.name)).join(', ')}</span><span class="sp"></span>
       <button type="button" class="btn sm" data-act="cmp-clear" style="background:transparent;color:#fff">비우기</button>
       <button type="button" class="btn sm primary" data-act="cmp-open" ${cmp.size < 2 ? 'disabled' : ''}>${cmp.size < 2 ? '하나 더 고르세요' : '비교하기'}</button></div>` : ''}`;
 }
+
+/* ---------- 한눈에 보기(그래프) ---------- */
+const short = (s, n = 9) => s.length > n ? s.slice(0, n) + '…' : s;
+/** 업무 특성 지도: x = 업무량, y = 책임·민원, 원 크기 = 시기 부담, 색 = 강도 */
+function mapSvg(xs){
+  const W = 760, H = 460, L = 46, Rr = 16, T = 14, B = 40;
+  const vs = xs.flatMap(x => [x.r.crit.c1, x.r.crit.c3]).filter(v => v != null), lo = Math.max(1, Math.floor((Math.min(...vs, 3) - 0.3) * 2) / 2);
+  const sx = v => L + (v - lo) / (5 - lo) * (W - L - Rr), sy = v => H - B - (v - lo) / (5 - lo) * (H - B - T);
+  let g = `<rect x="${sx(3)}" y="${T}" width="${sx(5) - sx(3)}" height="${sy(3) - T}" fill="var(--hi-s)" opacity=".55"/>`;
+  for (let v = lo; v <= 5.001; v += 0.5) g += `<line x1="${sx(v)}" x2="${sx(v)}" y1="${T}" y2="${H - B}" stroke="#e5e9f0"/><line x1="${L}" x2="${W - Rr}" y1="${sy(v)}" y2="${sy(v)}" stroke="#e5e9f0"/><text x="${sx(v)}" y="${H - B + 16}" font-size="12" text-anchor="middle" fill="#526075">${v}</text><text x="${L - 8}" y="${sy(v) + 4}" font-size="12" text-anchor="end" fill="#526075">${v}</text>`;
+  g += `<line x1="${sx(3)}" x2="${sx(3)}" y1="${T}" y2="${H - B}" stroke="#334155" stroke-dasharray="4 3"/><line x1="${L}" x2="${W - Rr}" y1="${sy(3)}" y2="${sy(3)}" stroke="#334155" stroke-dasharray="4 3"/>`;
+  g += `<text x="${(L + W - Rr) / 2}" y="${H - 6}" font-size="13" text-anchor="middle" fill="#0f172a">업무량(시간) →</text><text x="14" y="${(T + H - B) / 2}" font-size="13" text-anchor="middle" fill="#0f172a" transform="rotate(-90 14 ${(T + H - B) / 2})">책임·민원 부담 →</text>`;
+  g += `<text x="${sx(5) - 6}" y="${T + 16}" font-size="12" text-anchor="end" fill="var(--hi)" font-weight="700">일도 많고 책임도 큼</text><text x="${sx(lo) + 6}" y="${H - B - 8}" font-size="12" fill="#526075">일도 적고 책임도 작음</text>`;
+  xs.forEach(x => {
+    const c = x.r.crit; if (c.c1 == null || c.c3 == null) return;
+    const rad = 6 + 10 * ((c.c4 ?? 1) - 1) / 4;
+    g += `<g data-unit="${x.u.id}" style="cursor:pointer"><circle cx="${sx(c.c1)}" cy="${sy(c.c3)}" r="${rad}" fill="${tierCol(x.r.score)}" fill-opacity=".75" stroke="#fff" stroke-width="1.5"><title>${esc(x.u.name)} · 업무량 ${fmt(c.c1)} · 책임 ${fmt(c.c3)} · 시기 ${fmt(c.c4)} · 곤란도 ${fmt(x.r.score)}</title></circle>
+      <text x="${sx(c.c1) + rad + 3}" y="${sy(c.c3) + 4}" font-size="12" fill="#0f172a">${esc(short(x.u.name, 12))}</text></g>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="업무 특성 지도">${g}</svg>`;
+}
+/** 주요 업무 × 항목 히트맵 */
+function heatTable(xs){
+  const col = v => { const t = v == null ? 0 : Math.max(0, Math.min(1, (v - 1) / 4)); return `rgba(42,120,214,${(0.08 + t * 0.82).toFixed(2)})`; };
+  const txt = v => v != null && (v - 1) / 4 > 0.55 ? '#fff' : '#0f172a';
+  return `<div style="overflow-x:auto"><table class="matrix"><thead><tr><th>주요 업무</th>${MAJOR_CRITS.map(c => `<th class="num">${esc(c.name.replace(/\(.*\)/, ''))}</th>`).join('')}<th class="num">곤란도</th></tr></thead><tbody>
+    ${xs.map(x => `<tr class="click" data-unit="${x.u.id}"><td>${esc(x.u.name)}</td>${MAJOR_CRITS.map(c => { const v = x.r.crit[c.id]; return `<td class="num" style="background:${col(v)};color:${txt(v)};font-weight:700">${fmt(v)}</td>`; }).join('')}<td class="num"><b style="color:${tierCol(x.r.score)}">${fmt(x.r.score)}</b></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+/** 2026 부서별 점 그림: 주요 업무 = 채운 원, 기타 업무 = 빈 원, 굵은 선 = 부서 평균 */
+function deptDotSvg(xs){
+  const W = 640, L = 120, Rr = 16, rowH = 54, H = DEPT26.length * rowH + 30;
+  const x = v => L + (v - 1) / 4 * (W - L - Rr);
+  let g = '';
+  for (let v = 1; v <= 5; v++) g += `<line x1="${x(v)}" x2="${x(v)}" y1="0" y2="${H - 22}" stroke="#e5e9f0"/><text x="${x(v)}" y="${H - 6}" font-size="12" text-anchor="middle" fill="#526075">${v}</text>`;
+  DEPT26.forEach((d, i) => {
+    const cy = i * rowH + rowH / 2, ds = xs.filter(z => dept26(z.u) === d && z.val != null), m = ds.length ? avgOf(ds.map(z => z.val)) : null;
+    g += `<text x="${L - 10}" y="${cy + 4}" font-size="13" text-anchor="end" fill="#0f172a">${d.replace('교육연구정보부', '교육연구정보부')}</text>`;
+    ds.forEach((z, j) => { g += `<circle data-unit="${z.u.id}" style="cursor:pointer" cx="${x(z.val)}" cy="${cy - 10 + (j * 37) % 21}" r="6" fill="${z.u.major ? DCOL[i] : '#fff'}" stroke="${DCOL[i]}" stroke-width="2"><title>${esc(z.u.name)} ${fmt(z.val)}</title></circle>`; });
+    if (m != null) g += `<line x1="${x(m)}" x2="${x(m)}" y1="${cy - 18}" y2="${cy + 18}" stroke="#0f172a" stroke-width="3"/><text x="${x(m) + 5}" y="${cy + 24}" font-size="11" fill="#0f172a">평균 ${fmt(m)}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="부서별 곤란도">${g}</svg>`;
+}
+/** 항목 가중치 막대 */
+function weightSvg(W0){
+  const W = 640, L = 130, rowH = 30, H = MAJOR_CRITS.length * rowH + 8, mx = Math.max(...MAJOR_CRITS.map(c => W0[c.id] || 0), 0.01);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="항목 가중치">${MAJOR_CRITS.map((c, i) => { const w = W0[c.id] || 0, y = i * rowH + 4;
+    return `<text x="${L - 8}" y="${y + 17}" font-size="13" text-anchor="end" fill="#0f172a">${esc(c.name.replace(/\(.*\)/, ''))}</text><rect x="${L}" y="${y + 4}" width="${w / mx * (W - L - 70)}" height="18" rx="4" fill="${CCOL[c.id]}"/><text x="${L + w / mx * (W - L - 70) + 6}" y="${y + 18}" font-size="13" font-weight="700" fill="#0f172a">${fmt(w * 100, 1)}%</text>`; }).join('')}</svg>`;
+}
+function secViz(K){
+  const E = engine(), maj = units.filter(u => u.major).map(u => ({u, r: E.units[u.id]})).filter(x => x.r && x.r.score != null).sort((a, b) => b.r.score - a.r.score);
+  const oth = units.filter(u => !u.major).map(u => E.units[u.id]).filter(r => r && r.score != null);
+  const allK = kindView('all');
+  return `<div>
+    <div class="card"><h2>① 업무 특성 지도 (주요 업무)</h2>${maj.length ? mapSvg(maj) : '<p class="muted">주요 업무 결과가 없습니다.</p>'}
+      <p class="muted small">오른쪽 위(붉은 칸)일수록 일도 많고 책임·민원 부담도 큰 업무입니다. 원이 클수록 1년 중 바쁜 시기가 많고, 원 색은 강도입니다. 원을 누르면 자세히 나옵니다.</p></div>
+    <div class="card"><h2>② 항목별 점수 표 (주요 업무)</h2>${heatTable(maj)}
+      <p class="muted small">색이 진할수록 그 항목 부담이 큰 업무입니다. 어느 항목 때문에 힘든 업무인지 한눈에 볼 수 있습니다.</p></div>
+  </div>
+  <div class="card"><h2>③ 2026 부서별 곤란도 분포 (통합 지표)</h2>${deptDotSvg(allK.scored)}
+    <p class="muted small">채운 원 = 주요 업무, 빈 원 = 기타 업무(보정 후), 굵은 세로선 = 부서 평균. 한 부서에 오른쪽 점이 몰려 있으면 그 부서에 힘든 업무가 몰린 것입니다.</p></div>
+  <div>
+    <div class="card"><h2>④ 주요·기타 업무 점수 분포와 보정 효과</h2>${boxSvg([
+      {xs: maj.map(x => x.r.score), col: 'var(--d1)', label: '주요 업무'},
+      {xs: oth.map(r => r.baseScore), col: '#94a3b8', label: '기타(응답 그대로)'},
+      {xs: oth.map(r => r.score), col: 'var(--d3)', label: '기타(보정 후)'}], {label: true, aria: '주요·기타 분포'})}
+      <p class="muted small">점 하나가 업무 하나의 점수입니다. 기타 업무는 한 문항으로만 답해 점수가 주요 업무와 다르게 퍼질 수 있어, 계산 기준 탭의 방식으로 같은 척도로 맞춥니다.</p></div>
+    <div class="card"><h2>⑤ 지금 쓰는 항목 가중치</h2>${weightSvg(E.W)}
+      <p class="muted small">${esc((W_METHODS.find(m => m.k === E.wMode) || {}).name || '')} 방식. 계산 기준 탭에서 바꿀 수 있습니다.</p></div>
+  </div>`;
+}
 function secFeat(A){
   const cards = FEATS.map(f => {
-    const us = A.list.filter(x => f.test(x.u, x.r, A));
+    const us = A.list.filter(x => kind === 'all' || (kind === 'major') === !!x.u.major).filter(x => f.test(x.u, x.r, A));
     return `<div class="fcard"><h3><span class="ico">${f.ico}</span>${f.name}<span class="sp"></span><span class="tag ${us.length ? 'major' : 'other'}">${us.length}개</span></h3>
       <div class="def">${esc(f.def)}</div>
       <div class="flist">${us.length ? us.map(x => `<button type="button" class="fitem" data-unit="${x.u.id}"><span class="dot" style="background:${DCOL[DEPT26.indexOf(dept26(x.u))]}"></span><span class="nm">${esc(x.u.name)}</span><b style="color:${tierCol(x.r.score)}">${fmt(x.r.score)}</b></button>`).join('') : '<span class="muted small">해당 업무 없음</span>'}</div></div>`;
   }).join('');
   const fs = FEATS.filter(f => f.k !== 'easy');
-  const matrix = A.list.map(x => {
+  const matrix = A.list.filter(x => kind === 'all' || (kind === 'major') === !!x.u.major).map(x => {
     const has = new Set(featsOf(x.u.id).map(f => f.k));
     return `<tr class="click" data-unit="${x.u.id}"><td><span class="dot" style="background:${DCOL[DEPT26.indexOf(dept26(x.u))]}"></span>${esc(x.u.name)}</td><td class="num"><b style="color:${tierCol(x.r.score)}">${fmt(x.r.score)}</b></td>${fs.map(f => `<td class="m">${has.has(f.k) ? `<span class="ico">${f.ico}</span>` : '<span style="color:#d5dbe4">·</span>'}</td>`).join('')}<td class="num">${has.size - (has.has('easy') ? 1 : 0)}</td></tr>`;
   }).join('');
@@ -1773,11 +2039,93 @@ function secFeat(A){
       <div style="overflow-x:auto"><table class="matrix"><thead><tr><th>업무</th><th class="num">곤란도</th>${fs.map(f => `<th class="v" title="${esc(f.def)}"><span class="ico">${f.ico}</span> ${f.name}</th>`).join('')}<th class="num">개수</th></tr></thead><tbody>${matrix}</tbody></table></div></div>`;
 }
 
+/* ---------- 계산 기준 ---------- */
+function viewCalc(){
+  const E = engine(), all = units.map(u => E.units[u.id]).filter(x => x && x.score != null);
+  const maj = all.filter(x => x.u.major), oth = all.filter(x => !x.u.major);
+  const inv = key => { let c = 0; maj.forEach(m => oth.forEach(o => { if (o[key] != null && m[key] != null && o[key] > m[key] + 1e-9) c++; })); return c; };
+  const oldRank = {}; all.filter(x => x.legacyScore != null).sort((a, b) => b.legacyScore - a.legacyScore).forEach((x, i) => oldRank[x.u.id] = i + 1);
+  const wsum = MAJOR_CRITS.reduce((a, c) => a + (+S.weights[c.id] || 0), 0);
+  // 방법마다 주요 업무 순위를 계산해, 지금 쓰는 방법의 순위와 얼마나 같은지(스피어만 순위상관) 본다
+  const V = R.vectors || {}, mu = E.matrixUnits || [];
+  const rankOf = W => { const sc = mu.map(u => ({id: u.id, v: trimMean(V[u.id].map(x => majorValue(x, W)).filter(x => x != null))})).sort((a, b) => b.v - a.v); const o = {}; sc.forEach((x, i) => o[x.id] = i + 1); return o; };
+  const rho = (a, b) => { const n = mu.length; if (n < 3) return null; const d2 = mu.reduce((t, u) => t + (a[u.id] - b[u.id]) ** 2, 0); return 1 - 6 * d2 / (n * (n * n - 1)); };
+  const curRank = mu.length ? rankOf(E.W) : {};
+  const cname = c => esc(c.name.replace(/\(.*\)/, ''));
+  const wRows = W_METHODS.map(m => {
+    const W = E.wsets[m.k], on = E.wMode === m.k;
+    const cells = MAJOR_CRITS.map(c => `<td class="num">${m.k === 'agreed' ? `<input type="number" min="0" max="1" step="0.05" data-calc="w|${c.id}" value="${esc(S.weights[c.id])}" style="width:62px">` : W ? '<b>' + fmt(W[c.id] * 100, 1) + '%</b>' : '-'}</td>`).join('');
+    return `<tr class="${on ? 'sel' : ''}"><td><label><input type="radio" name="wm" data-calc="weightMode" value="${m.k}" ${on ? 'checked' : ''} ${W ? '' : 'disabled'}> <b>${m.name}</b></label><div class="small muted">${m.note}</div></td>${cells}
+      <td class="num">${W && mu.length >= 3 ? fmt(rho(rankOf(W), curRank), 2) : '-'}</td></tr>`;
+  }).join('');
+  const rows = E.list.map(({u, r}) => {
+    const d = oldRank[u.id] ? oldRank[u.id] - E.rank[u.id] : null;
+    return `<tr><td>${E.rank[u.id]}</td><td>${esc(u.name)}</td><td><span class="tag ${u.major ? 'major' : 'other'}">${u.major ? '주요' : '기타'}</span></td>
+      <td class="num">${fmt(r.legacyScore)}</td><td class="num">${fmt(r.baseScore)}</td><td class="num"><b style="color:${tierCol(r.score)}">${fmt(r.score)}</b></td>
+      <td class="num">${d == null ? '-' : d === 0 ? '–' : d > 0 ? `<span style="color:var(--ok)">▲${d}</span>` : `<span style="color:var(--hi)">▼${-d}</span>`}</td></tr>`;
+  }).join('');
+  return `${legacyNotice()}
+  <div class="stats">
+    <div class="stat"><b>${inv('legacyScore')}건 → <span style="color:${inv('score') ? 'var(--hi)' : 'var(--ok)'}">${inv('score')}건</span></b><span>기타 업무가 주요 업무보다 높은 경우(이전 → 지금)</span></div>
+    ${E.otherMode === 'impute' ? `<div class="stat"><b>${[1, 3, 5].map(v => fmt(E.otherFn(v), 2)).join(' · ')}</b><span>기타 업무 응답 1·3·5점 → 보정 점수(결측 항목 대체)</span></div>`
+      : `<div class="stat"><b>κ = ${fmt(E.kappa)}</b><span>기타 업무 보정 배율${E.anchor != null ? ` · 기준 ${fmt(E.anchor)}점` : ''}</span></div>`}
+    <div class="stat"><b>${fmt(avgOf(maj.map(x => x.score)))}</b><span>주요 업무 평균</span></div>
+    <div class="stat"><b>${fmt(avgOf(oth.map(x => x.score)))}</b><span>기타 업무 평균(보정 후)</span></div>
+  </div>
+  <div class="card"><h2>곤란도 계산 방법</h2>
+    <div class="notice info small">이 계산은 분석 도구 안에서만 합니다. 설문 화면, 응답 시트, 응답 시트의 '요약'은 그대로 둡니다. 아래 기준을 바꾸면 결과 분석과 2027 편성 점수가 바로 다시 계산됩니다.</div>
+    <ol style="padding-left:20px;margin:0">
+      <li><b>주요 업무와 기타 업무를 따로 계산</b>합니다. 주요 업무는 4개 항목, 기타 업무는 종합 1개 항목이라 같은 표로 바로 섞지 않습니다.</li>
+      <li><b>주요 업무: 한 사람마다 합성 점수</b>를 먼저 만듭니다. 각 항목을 0~1로 바꾼 뒤(1점→0, 5점→1) 가중 평균하고 1~5점으로 되돌립니다.<br>
+        <code>강도 = 1 + 4 × Σ wᵢ·xᵢ / Σ wᵢ</code>. 응답하지 않은 항목은 빼고 나머지 가중치로 계산합니다. NASA-TLX와 OECD 합성지표 지침의 "정규화 → 가중 → 합산" 순서입니다.<br>
+        지금 쓰는 가중치: <b>${esc((W_METHODS.find(m => m.k === E.wMode) || {}).name || '')}</b> — ${MAJOR_CRITS.map(c => `${cname(c)} ${fmt(E.W[c.id] * 100, 1)}%`).join(', ')}</li>
+      <li><b>객관 가중치(CRITIC)</b>: 주요 업무 ${mu.length}개 × 4개 항목의 평균(0~1) 표에서, 항목마다 ① 최소-최대로 정규화하고 ② 업무 간 표준편차 σⱼ(변별력)와 ③ 다른 항목과의 상관 rⱼₖ(중복 정도)를 구해 <code>Cⱼ = σⱼ × Σₖ(1 − rⱼₖ)</code>, <code>wⱼ = Cⱼ ÷ ΣC</code>로 정합니다. 결합 가중치는 <code>wⱼ = 협의ⱼ × CRITICⱼ ÷ Σ(협의 × CRITIC)</code>입니다.</li>
+      <li><b>시기 항목</b>은 이제 <code>x = 학기 중 바쁜 시기 수 ÷ ${SEM.length}</code>로 바꿉니다.
+        <ul class="small"><li>이전: 고른 시기 1개당 1점, 최대 5점, '없음'도 1점이었습니다. 그래서 '없음'과 '1곳'이 같은 점수였고, 5곳과 6곳도 같은 점수였습니다(바닥·천장 효과). 다른 항목은 1~5점 척도인데 이 항목만 개수라서 주요 업무 점수를 체계적으로 낮췄습니다.</li>
+        <li>지금: 0곳=1점, 3곳=3점, 6곳=5점처럼 바쁜 기간의 비율을 그대로 반영합니다. 방학 근무는 이전처럼 점수에 넣지 않고 가산점 검토용으로 따로 둡니다.</li></ul></li>
+      <li><b>응답자들의 값을 절사평균</b>합니다(10명 이상이면 위·아래 ${Math.round(S.trim * 100)}% 제외). 극단적인 응답 몇 개가 결과를 흔들지 않게 합니다.</li>
+      <li><b>기타 업무 보정 — 결측 항목 대체(권장)</b>: 기타 업무는 '종합 곤란도' 한 문항만 물었으므로, 묻지 않은 4개 항목을 <b>결측치</b>로 봅니다.
+        <ul class="small"><li>① 같은 응답자들이 주요 업무에 답한 자료(${E.imp ? E.imp.c1.n : 0}건)에서, 리커트 세 항목(업무량·난이도·책임)의 평균 h가 주어졌을 때 각 항목이 보통 얼마였는지 최소제곱 회귀 <code>xⱼ = aⱼ + bⱼ·h</code>로 구합니다(표본의 특성).</li>
+        <li>② 기타 업무의 종합 점수를 h로 보고 4개 항목을 채운 뒤, 주요 업무와 <b>같은 가중치·같은 식</b>으로 합성합니다. 상한을 억지로 두지 않고, 주요 업무에서 관찰된 "항목 사이의 관계"만큼 조정됩니다.</li>
+        <li>예: 주요 업무에서 리커트 점수가 높아도 바쁜 시기는 적게 고른 경향이 있으면, 기타 업무의 시기 항목도 그만큼 낮게 채워집니다.</li>
+        <li>가정: 종합 곤란도를 리커트 항목 평균과 같은 뜻으로 답했고, 항목 사이의 관계가 주요·기타 업무에서 비슷합니다. 이 가정이 의심스러우면 아래에서 'κ 축소'나 '보정하지 않음'과 비교해 보세요.</li></ul></li>
+    </ol></div>
+  <div class="card"><h2>계산 기준 바꾸기</h2>
+    <h3 style="margin-top:0">주요 업무 항목 가중치</h3>
+    ${E.wsets.critic ? '' : '<div class="notice warn small">객관 가중치는 항목별 응답 묶음이 있는 주요 업무가 3개 이상이어야 계산됩니다. 지금은 협의 가중치를 씁니다.</div>'}
+    <div style="overflow-x:auto"><table><thead><tr><th>방법</th>${MAJOR_CRITS.map(c => `<th class="num">${cname(c)}</th>`).join('')}<th class="num" title="이 방법으로 낸 주요 업무 순위와 지금 쓰는 방법의 순위가 얼마나 같은지(1이면 완전히 같음)">순위 일치도</th></tr></thead><tbody>${wRows}</tbody></table></div>
+    <p class="muted small">협의 가중치 칸은 <b>'협의'나 '결합'을 골랐을 때만</b> 쓰이고, 숫자를 바꾼 뒤 Enter를 누르거나 칸을 벗어나야 반영됩니다. 협의 가중치 합계 ${fmt(wsum)}(비율로 계산). 순위 일치도 = 스피어만 순위상관(1에 가까울수록 지금 방법과 같은 순위). 모든 방법이 0.9 이상이면 어떤 가중치를 써도 결론이 거의 같다는 뜻입니다.</p>
+    <div class="row small" style="margin-top:10px"><label><b>시기 항목</b> <select data-calc="period"><option value="ratio" ${S.period === 'ratio' ? 'selected' : ''}>바쁜 시기 비율(권장)</option><option value="legacy" ${S.period === 'legacy' ? 'selected' : ''}>이전 방식(1곳당 1점, 최대 5점)</option></select></label>
+      <label><b>절사</b> <select data-calc="trim">${[0, 0.1, 0.2].map(t => `<option value="${t}" ${+S.trim === t ? 'selected' : ''}>${t ? '위·아래 ' + t * 100 + '%' : '하지 않음'}</option>`).join('')}</select></label></div>
+    <div class="row small" style="margin-top:10px"><label><b>기타 업무 상한 기준</b> <select data-calc="otherMode">
+      ${[['impute', '결측 항목 대체(권장 · 응답 자료로 4개 항목 추정)'], ['min', 'κ 축소: 주요 업무 최솟값을 넘지 않게'], ['q1', '주요 업무 하위 25%를 넘지 않게'], ['median', '주요 업무 중앙값을 넘지 않게'], ['manual', 'κ 직접 정하기'], ['none', '보정하지 않음']].map(([k, l]) => `<option value="${k}" ${S.otherMode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${S.otherMode === 'manual' ? `<label>κ <input type="number" min="0" max="1" step="0.05" data-calc="kappa" value="${esc(S.kappa)}"></label>` : ''}
+      <button type="button" class="btn sm" data-act="calc-reset">권장값으로</button></div>
+    ${E.otherMode === 'impute' && E.imp ? `<div style="overflow-x:auto;margin-top:8px"><table><thead><tr><th>결측 항목 대체 회귀식(주요 업무 응답 자료)</th>${MAJOR_CRITS.map(c => `<th class="num">${cname(c)}</th>`).join('')}</tr></thead><tbody>
+      <tr><td>절편 a · 기울기 b</td>${MAJOR_CRITS.map(c => `<td class="num">${fmt(E.imp[c.id].a)} · ${fmt(E.imp[c.id].b)}</td>`).join('')}</tr>
+      <tr><td>설명력 R²</td>${MAJOR_CRITS.map(c => `<td class="num">${fmt(E.imp[c.id].r2)}</td>`).join('')}</tr>
+      ${[1, 2, 3, 4, 5].map(v => `<tr><td>기타 업무 응답 ${v}점일 때 채운 값(1~5)</td>${MAJOR_CRITS.map(c => `<td class="num">${fmt(1 + 4 * Math.max(0, Math.min(1, E.imp[c.id].a + E.imp[c.id].b * (v - 1) / 4)))}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div><p class="muted small">시기 항목의 R²가 낮으면 리커트 점수로 시기를 잘 예측하지 못한다는 뜻입니다. 이때 시기 값은 주요 업무 평균에 가깝게 채워집니다.</p>` : ''}
+    ${S.otherMode === 'impute' && E.otherMode !== 'impute' ? '<div class="notice warn small">결측 항목 대체에 필요한 항목별 응답 묶음이 없어 보정하지 않았습니다. 서버 반영 뒤 결과를 새로 불러오면 적용됩니다.</div>' : ''}
+    <p class="muted small">CRITIC은 "업무마다 점수가 크게 갈리는 항목"과 "다른 항목과 겹치지 않는 항목"에 더 큰 비중을 줍니다. 응답 데이터만으로 정해지므로 객관적이지만, 항목이 얼마나 <b>중요한지</b>는 반영하지 못합니다. 그래서 협의로 정한 중요도(.35/.20/.30/.15)와 곱해 합 1로 맞춘 <b>결합 가중치</b>를 권장값으로 둡니다.</p></div>
+  <div class="card"><h2>이전 방식과 비교</h2><div style="overflow-x:auto"><table><thead><tr><th>순위</th><th>업무</th><th></th><th class="num">이전 점수</th><th class="num">같은 종류 안 점수</th><th class="num">새 곤란도(편성 점수)</th><th class="num">순위 변화</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="muted small">'같은 종류 안 점수'는 보정 전 값입니다. 주요 업무는 새 곤란도와 같고, 기타 업무는 여기에 κ 보정을 한 값이 새 곤란도입니다.</p></div>
+  <div class="card"><h2>참고한 자료</h2><ul class="small" style="padding-left:20px;margin:0">
+    <li>NASA-TLX(Hart &amp; Staveland): 여러 차원의 부담을 각각 평정한 뒤 가중(또는 단순) 평균해 하나의 작업부하 지수로 만드는 방식. 가중판과 단순 평균판의 상관이 높다는 연구가 많음 — <a href="https://en.wikipedia.org/wiki/NASA-TLX" target="_blank" rel="noopener">개요</a>, <a href="https://www.ncbi.nlm.nih.gov/pmc/articles/PMC7506540/" target="_blank" rel="noopener">Raw TLX 타당화 연구</a></li>
+    <li>OECD·JRC, <i>Handbook on Constructing Composite Indicators</i>(2008): 척도가 다른 지표는 먼저 정규화하고, 가중·합산 방법과 민감도를 밝히도록 권고 — <a href="https://www.oecd.org/en/publications/handbook-on-constructing-composite-indicators-methodology-and-user-guide_9789264043466-en.html" target="_blank" rel="noopener">OECD</a></li>
+    <li>단일 문항과 다문항 척도의 신뢰도(Spearman–Brown): 문항 수가 적을수록 측정 오차가 커지고, 복합적인 개념은 한 문항으로 잘 대표되지 않음 — <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC3475825" target="_blank" rel="noopener">관련 논문</a></li>
+    <li>Diakoulaki, Mavrotas, Papayannakis(1995), "Determining objective weights in multiple criteria problems: the CRITIC method", <i>Computers &amp; Operations Research</i> 22(7): 업무 간 표준편차와 항목 간 상관으로 객관 가중치를 정하는 방법 — <a href="https://reformship.github.io/pages/1capacity/1model/11evaluation/Determining%20objective%20weights%20in%20multiple%20criteria%20problems%20The%20CRITIC%20method.pdf" target="_blank" rel="noopener">원문</a></li>
+    <li>객관 가중법(엔트로피·CRITIC·PCA), 주관 가중법(AHP 등), 둘을 합친 결합 가중법 비교: CRITIC이 엔트로피보다 덜 민감하고 상관된 항목을 다룰 수 있음 — <a href="https://managementpapers.polsl.pl/wp-content/uploads/2025/06/223-Wolny.pdf" target="_blank" rel="noopener">Wolny(2025)</a></li>
+    <li>비슷한 직무평가 사례: Hay 방식(노하우·문제해결·책임)은 요소 비율을 고정하지 않고 점수표로 정함 — <a href="https://www.uwo.ca/humanresources/wjec/docs/hay_method_overview.pdf" target="_blank" rel="noopener">개요</a>. 공무원 근무실적 평정 서식에는 업무난이도와 업무량을 같은 배점(각 10점)으로 둔 사례가 있음 — <a href="https://www.law.go.kr/LSW/flDownload.do?flSeq=136305637" target="_blank" rel="noopener">법령 서식</a></li>
+    <li>교원 직무의 중요도·곤란도·수행 빈도 분석, 직무분석 기반 교원 업무량 산정 연구 — <a href="https://koreascience.kr/article/JAKO201719363360991.pdf" target="_blank" rel="noopener">KoreaScience</a>, <a href="https://www.earticle.net/Article/A178263" target="_blank" rel="noopener">earticle</a></li>
+  </ul></div>`;
+}
+
 /* ---------- 업무 상세(팝업) ---------- */
 function unitDetail(uid){
   const u = unitById(uid), r = resultOf(uid), A = analysis(), d = dept26(u), di = DEPT26.indexOf(d);
   if (!r || r.score == null) return `<h2>${esc(u.name)}</h2><p class="muted">아직 응답이 없습니다.</p>`;
-  const s = r.st, xs = (R.raw || {})[uid] || [], col = tierCol(r.score);
+  const s = r.st, xs = r.vals, col = tierCol(r.score), E = engine();
   const crits = D.criteria.filter(c => c.scope === (u.major ? 'major' : 'other'));
   const pc = D.criteria.find(c => c.type === 'periods'), per = (R.periods || {})[uid] || {};
   const cms = (R.comments || []).filter(c => c.unit === uid);
@@ -1797,14 +2145,16 @@ function unitDetail(uid){
       <div class="tile"><b>${fmt(r.sd)}</b><span>표준편차${r.sd >= 1 ? ' · 의견 엇갈림' : ''}</span></div>
       <div class="tile"><b>${r.n}명</b><span>응답자${r.n < 10 ? ' · 10명 미만 참고용' : ''}</span></div>
     </div>
+    ${!u.major && Math.abs(r.baseScore - r.score) >= 0.005 ? `<div class="notice info small">기타 업무(종합 1개 항목) 응답 점수 ${fmt(r.baseScore)}점을 주요 업무와 같은 척도로 맞춘 값이 ${fmt(r.score)}점입니다(${E.otherMode === 'impute' ? '묻지 않은 4개 항목을 주요 업무 응답 자료로 채워 같은 식으로 합성' : `1점 기준 κ = ${fmt(E.kappa)}배`}). 자세한 내용은 <b>계산 기준</b> 탭에 있습니다.</div>` : ''}
+    ${r.legacyScore != null && Math.abs(r.legacyScore - r.score) >= 0.01 ? `<p class="muted small">이전 계산 방식(응답 시트의 요약) 점수: ${fmt(r.legacyScore)}</p>` : ''}
     <div class="say">전체 업무 평균(${fmt(A.avg)})보다 <b>${fmt(Math.abs(diff))}점 ${diff >= 0 ? '높고' : '낮고'}</b>, ${pos}${top ? ` 4개 항목 중에서는 <b>${esc(top.name.replace(/\(.*\)/, ''))}</b>(${fmt(r.crit[top.id])}점) 부담이 가장 큽니다.` : ''}${r.vacRate >= 50 ? ` 응답자의 ${Math.round(r.vacRate)}%가 방학 중 근무가 있다고 답했습니다.` : ''}</div>
     <div class="g2" style="grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);align-items:start">
       <div><h3>응답자별 곤란도 분포</h3>${boxSvg([{xs, col, label: u.name}], {avg: A.avg, compact: true})}
         <p class="muted small">상자 = 가운데 50%(사분위), 굵은 세로선 = 중앙값, ◇ = 평균, 아래 굵은 선 = 평균의 95% 신뢰구간, 점 = 응답자 한 명.</p></div>
       <div><h3>점수대별 응답 수</h3>${histSvg(xs, col)}</div>
     </div>
-    ${u.major ? `<h3>항목별 평균 (검은 선 = 95% 신뢰구간)</h3>${critSvg(crits, [{col, crit: r.crit, raw: (R.critRaw || {})[uid]}])}
-      <p class="muted small">곤란도 점수는 항목 평균의 가중 합입니다: ${crits.map(c => `${esc(c.name.replace(/\(.*\)/, ''))} ×${c.weight}`).join(', ')}.</p>` : ''}
+    ${u.major ? `<h3>항목별 평균 (검은 선 = 95% 신뢰구간)</h3>${critSvg(crits, [{col, crit: r.crit, raw: r.critRaw}])}
+      <p class="muted small">한 사람마다 항목 점수를 0~1로 바꿔 가중 평균한 뒤 1~5점으로 옮기고, 그 값을 절사평균했습니다. 가중치(${esc((W_METHODS.find(m => m.k === E.wMode) || {}).name || '')}): ${crits.map(c => `${esc(c.name.replace(/\(.*\)/, ''))} ${fmt(E.W[c.id] * 100, 0)}%`).join(', ')}.${S.period !== 'legacy' ? ` 시기 항목 = 1 + 4 × (학기 중 바쁜 시기 수 ÷ ${SEM.length}).` : ''}</p>` : ''}
     ${u.major && pc ? `<h3>바쁜 시기 (응답자 중 고른 비율)</h3>${periodSvg(per, r.n, pc)}<p class="muted small">"${esc(pc.noneLabel || '없음')}" ${per[pc.noneLabel] || 0}명. 방학은 곤란도 점수와 따로, 가산점 검토에 씁니다.</p>` : ''}
     <h3>세부 업무 ${u.fragments.length}개</h3><div class="chips">${u.fragments.map(f => `<span class="chip">${esc(frag(f)?.name || f)}</span>`).join('')}</div>
     <h3>의견 ${cms.length}개</h3>${cms.length ? cms.map(c => `<div class="cm">${esc(c.text)}</div>`).join('') : '<p class="muted">의견이 없습니다.</p>'}
@@ -1816,7 +2166,7 @@ function compareView(){
   const ids = [...cmp].filter(id => resultOf(id)?.score != null), A = analysis();
   if (ids.length < 2) return '<h2>업무 비교</h2><p class="muted">결과가 있는 업무를 2~3개 고르세요.</p>';
   const COLS = ['#2a78d6', '#eb6834', '#1baf7a'];
-  const us = ids.map((id, i) => ({id, u: unitById(id), r: resultOf(id), xs: (R.raw || {})[id] || [], col: COLS[i]}));
+  const us = ids.map((id, i) => ({id, u: unitById(id), r: resultOf(id), xs: resultOf(id).vals, col: COLS[i]}));
   // 짝마다 Welch t검정, 여러 번 비교하므로 Holm 방법으로 p값 보정
   const pairs = [];
   for (let i = 0; i < us.length; i++) for (let j = i + 1; j < us.length; j++) { const w = welch(us[i].xs, us[j].xs); if (w) pairs.push({a: us[i], b: us[j], w}); }
@@ -1834,7 +2184,7 @@ function compareView(){
     <div class="row small">${us.map(x => `<span><span class="dot" style="background:${x.col}"></span><b>${esc(x.u.name)}</b> ${fmt(x.r.score)}점 · ${A.rank[x.id]}위</span>`).join('')}</div>
     <h3>결론</h3><ul class="say" style="padding-left:28px">${say}</ul>
     <h3>응답자별 곤란도 분포</h3>${boxSvg(us.map(x => ({xs: x.xs, col: x.col, label: x.u.name})), {avg: A.avg, label: true, aria: '비교 분포'})}
-    ${allMajor ? `<h3>항목별 평균</h3>${critSvg(crits, us.map(x => ({col: x.col, crit: x.r.crit, raw: (R.critRaw || {})[x.id]})))}` : '<p class="muted small">기타 업무가 섞여 있어 항목별 비교는 생략합니다(기타 업무는 종합 1개 항목만 평가).</p>'}
+    ${allMajor ? `<h3>항목별 평균</h3>${critSvg(crits, us.map(x => ({col: x.col, crit: x.r.crit, raw: x.r.critRaw})))}` : '<p class="muted small">기타 업무가 섞여 있어 항목별 비교는 생략합니다(기타 업무는 종합 1개 항목만 평가).</p>'}
     <h3>통계 요약</h3><div style="overflow-x:auto"><table><thead><tr><th>업무</th><th class="num">곤란도</th><th class="num">평균</th><th class="num">95% 신뢰구간</th><th class="num">중앙값</th><th class="num">사분위</th><th class="num">표준편차</th><th class="num">응답</th></tr></thead><tbody>
       ${us.map(x => `<tr><td><span class="dot" style="background:${x.col}"></span>${esc(x.u.name)}</td><td class="num"><b>${fmt(x.r.score)}</b></td><td class="num">${fmt(x.r.st.mean)}</td><td class="num">${fmt(x.r.st.lo)}~${fmt(x.r.st.hi)}</td><td class="num">${fmt(x.r.st.med)}</td><td class="num">${fmt(x.r.st.q1)}~${fmt(x.r.st.q3)}</td><td class="num">${fmt(x.r.sd)}</td><td class="num">${x.r.n}</td></tr>`).join('')}</tbody></table></div>
     <h3>검정 결과(Welch t검정)</h3><div style="overflow-x:auto"><table><thead><tr><th>비교</th><th class="num">평균 차이</th><th class="num">t</th><th class="num">자유도</th><th class="num">p</th><th class="num">보정 p(Holm)</th><th class="num">효과 크기 d</th></tr></thead><tbody>
@@ -1851,99 +2201,156 @@ function bonusOf(uid){
 }
 const unitPoints = uid => { const r = resultOf(uid); return r && r.score != null ? r.score + bonusOf(uid) : null; };
 function unitDept(u){ return FIXED[u.id] || P.deptOf['U:' + u.id] || DEFAULT_DEPT[u.group] || DEPTS[0]; }
-/** 배정 대상 목록: 업무 단위, 쪼갠 세부 업무, 평가의 두 영역 */
+const headOf = d => P.staff.find(t => t.dept === d && t.head);
+/** 주요 업무 점수의 중앙값: 부장 고유 업무 점수의 기준 */
+function medianMajor(){
+  const a = units.filter(u => u.major).map(u => unitPoints(u.id)).filter(v => v != null).sort((x, y) => x - y);
+  return a.length ? quantile(a, .5) : 3;
+}
+/** 배정 대상 목록: 부장 고유 업무, 업무 단위, 쪼갠 세부 업무, 평가의 두 영역 */
 function planItems(){
-  const out = [];
+  const out = [], med = medianMajor();
+  DEPTS.forEach((d, i) => {
+    const ex = (D.excluded || []).find(e => e.dept === d), mul = +((P.headDutyMul || [])[i] ?? 0);
+    out.push({key:'H:' + i, uid:null, name: d.replace(/부$/, '') + '부장 고유 업무', frags:[], text: ex ? ex.tasks : '', pts: med * mul, dept:d, fixed:true, toHead:true, head:true, mw:0, tier:null});
+  });
   units.forEach(u => {
-    const pts = unitPoints(u.id), tier = tierOf(resultOf(u.id)?.score);
+    const pts = unitPoints(u.id), tier = tierOf(resultOf(u.id)?.score), mw = u.major ? 1 : 0;
     if (u.id === EVAL_UNIT){
       const s = Math.max(0, Math.min(100, +P.evalShare || 0)) / 100;
-      out.push({key:'E:cur', uid:u.id, name:'평가 (교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * s, dept:'교육과정부', fixed:true, tier});
-      out.push({key:'E:onl', uid:u.id, name:'평가 (온라인공동교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * (1 - s), dept:'온라인공동교육과정부', fixed:true, tier});
+      out.push({key:'E:cur', uid:u.id, name:'평가 (교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * s, dept:'교육과정부', fixed:true, tier, mw: mw / 2});
+      out.push({key:'E:onl', uid:u.id, name:'평가 (온라인공동교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * (1 - s), dept:'온라인공동교육과정부', fixed:true, tier, mw: mw / 2});
       return;
     }
-    const dept = unitDept(u), fixed = !!FIXED[u.id];
-    if (P.split[u.id] && u.fragments.length > 1) u.fragments.forEach(f => out.push({key:'F:' + f, uid:u.id, fid:f, name: frag(f)?.name || f, parent:u.name, frags:[f], pts: pts == null ? null : pts / u.fragments.length, dept: fixed ? dept : (P.deptOf['F:' + f] || dept), fixed, tier}));
-    else out.push({key:'U:' + u.id, uid:u.id, name:u.name, frags:u.fragments, pts, dept, fixed, tier});
+    const dept = unitDept(u), fixed = !!FIXED[u.id], toHead = !!FIXED_HEAD[u.id], home = FIXED[u.id] || DEFAULT_DEPT[u.group] || DEPTS[0];
+    if (P.split[u.id] && u.fragments.length > 1) u.fragments.forEach(f => out.push({key:'F:' + f, uid:u.id, fid:f, name: frag(f)?.name || f, parent:u.name, frags:[f], pts: pts == null ? null : pts / u.fragments.length, dept: fixed ? dept : (P.deptOf['F:' + f] || dept), home, fixed, toHead, tier, mw: mw / u.fragments.length}));
+    else out.push({key:'U:' + u.id, uid:u.id, name:u.name, frags:u.fragments, pts, dept, home, fixed, toHead, tier, mw});
   });
   return out;
 }
 const staffName = t => t.name || (t.head ? DEPTS[dIdx(t.dept)].replace(/부$/, '') + '부장' : `${DEPTS[dIdx(t.dept)].slice(0, 2)} 부원 ${P.staff.filter(x => x.dept === t.dept && !x.head).findIndex(x => x.id === t.id) + 1}`);
-/** 교사별 부담 = 배정 업무 점수 합 + 부장 기본 부담 + 시수 보정 */
+/** 교사별 부담 = 배정 업무 점수 합(부장 고유 업무 포함) + 시수 보정 */
 function computeLoads(assign = P.assign, items = planItems()){
   const L = {};
   const hrs = P.staff.filter(t => +t.hours > 0).map(t => +t.hours), avgH = hrs.length ? hrs.reduce((a, b) => a + b, 0) / hrs.length : 0;
-  P.staff.forEach(t => L[t.id] = {t, items:[], work:0, head: t.head ? +P.headLoad || 0 : 0, adj: (+P.hoursCoef && +t.hours > 0) ? +P.hoursCoef * (avgH - +t.hours) : 0});
-  items.forEach(it => { const l = L[assign[it.key]]; if (l) { l.items.push(it); l.work += it.pts || 0; } });
-  Object.values(L).forEach(l => { l.total = l.work + l.head + l.adj; l.high = l.items.filter(it => it.tier === 'hi').length; });
+  P.staff.forEach(t => L[t.id] = {t, items:[], work:0, major:0, adj: (+P.hoursCoef && +t.hours > 0) ? +P.hoursCoef * (avgH - +t.hours) : 0});
+  items.forEach(it => { const l = L[assign[it.key]]; if (l) { l.items.push(it); l.work += it.pts || 0; l.major += it.mw || 0; } });
+  Object.values(L).forEach(l => { l.total = l.work + l.adj; l.high = l.items.filter(it => it.tier === 'hi').length; });
   return L;
 }
-function loadStats(L){
-  const ms = Object.values(L).filter(l => !l.t.head), tot = ms.map(l => l.total);
-  if (!tot.length) return {avg:0, sd:0, max:0, min:0, range:0, maxHigh:0, inRange:0};
-  // 부서 안 격차: 자동 배정이 실제로 줄일 수 있는 값(부서 사이 차이는 인원 배치로 조정)
-  const inRange = Math.max(0, ...DEPTS.map(d => { const t = ms.filter(l => l.t.dept === d).map(l => l.total); return t.length > 1 ? Math.max(...t) - Math.min(...t) : 0; }));
-  const avg = tot.reduce((a, b) => a + b, 0) / tot.length;
-  return {avg, sd: Math.sqrt(tot.reduce((a, b) => a + (b - avg) ** 2, 0) / tot.length), max: Math.max(...tot), min: Math.min(...tot), range: Math.max(...tot) - Math.min(...tot), maxHigh: Math.max(...ms.map(l => l.high)), inRange};
+const sdOf = a => { const m = avgOf(a); return a.length ? Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length) : 0; };
+/** 편성 지표: 부원 격차, 부서별 1인 평균(부장 포함)과 부서 간 격차, 주요 업무 수 */
+function loadStats(L, heads = false){
+  const all = Object.values(L), pool = all.filter(l => heads || !l.t.head), tot = pool.map(l => l.total);
+  const dept = DEPTS.map(d => { const ls = all.filter(l => l.t.dept === d); return ls.length ? avgOf(ls.map(l => l.total)) : 0; });
+  const deptN = DEPTS.filter(d => all.some(l => l.t.dept === d)).length;
+  const dv = dept.filter((v, i) => all.some(l => l.t.dept === DEPTS[i]));
+  if (!tot.length) return {avg:0, sd:0, range:0, maxHigh:0, dept, deptGap:0, majMin:0, majMax:0};
+  return {avg: avgOf(tot), sd: sdOf(tot), range: Math.max(...tot) - Math.min(...tot), maxHigh: Math.max(...pool.map(l => l.high)),
+    dept, deptGap: deptN > 1 ? Math.max(...dv) - Math.min(...dv) : 0,
+    majMin: Math.min(...pool.map(l => l.major)), majMax: Math.max(...pool.map(l => l.major))};
 }
 
-/* ----- 자동 배정 세 가지 안(부장 제외, 같은 부서 부원끼리) ----- */
-const PLAN_KINDS = [
-  {k:'balance', name:'① 부담 균형 우선', why:'점수가 큰 업무부터, 그때 부담이 가장 적은 부원에게 줍니다. 1인 부담 격차를 가장 줄이는 방식입니다.'},
-  {k:'spread',  name:'② 고강도 업무 분산', why:'🔥 고강도 업무를 먼저 부원마다 하나씩 고르게 나눈 뒤, 나머지로 부담을 맞춥니다. 한 사람에게 힘든 업무가 몰리지 않습니다.'},
-  {k:'bundle',  name:'③ 연관 업무 묶기', why:'배정 묶음(강사 운영, 시간표·수강 편성, 홍보 등)에 함께 든 업무를 한 사람에게 줍니다. 업무 연계와 인수인계가 쉽습니다.'}
+/* ----- 자동 배정: 여러 기준의 가중 합을 최소로 하는 배치를 지역 탐색으로 찾는다 ----- */
+const OBJ = [
+  {k:'person', name:'개인 부담 균형', hint:'부원끼리 부담 점수 차이를 줄입니다'},
+  {k:'dept',   name:'부서 간 균형', hint:'부서별 1인 평균 부담(부장 포함) 차이를 줄입니다'},
+  {k:'major',  name:'주요 업무 고르게', hint:'주요 업무 개수를 사람마다 고르게, 주요 업무가 하나도 없는 사람을 줄입니다'},
+  {k:'high',   name:'고강도 분산', hint:'🔥 고강도 업무가 한 사람에게 몰리지 않게 합니다'},
+  {k:'bundle', name:'연관 업무 묶기', hint:'배정 묶음(강사 운영, 시간표·수강, 홍보 등) 업무를 한 사람에게 줍니다'},
+  {k:'stay',   name:'2026 부서 유지', hint:'업무를 2026 소속 부서 쪽에 두려고 합니다(부서 이동을 줄임)'}
 ];
-function autoPlan(kind){
-  const items = planItems(), A = {};
-  // 부장에게 준 업무와(유지 선택 시) 직접 옮긴 업무는 그대로 둔다
-  items.forEach(it => {
-    const t = P.staff.find(x => x.id === P.assign[it.key]);
-    if (t && (t.head || (P.keepManual && P.manual[it.key]))) A[it.key] = t.id;
-  });
-  const base = computeLoads(A, items), cur = {}, high = {};
-  P.staff.forEach(t => { cur[t.id] = base[t.id].total; high[t.id] = base[t.id].high; });
-  DEPTS.forEach(d => {
-    const mem = P.staff.filter(t => t.dept === d && !t.head);
-    const todo = items.filter(it => it.dept === d && !A[it.key]);
-    if (!mem.length || !todo.length) return;
-    let groups = todo.map(it => [it]);
-    if (kind === 'bundle'){
-      const parent = {}, find = k => parent[k] === k ? k : (parent[k] = find(parent[k]));
-      todo.forEach(it => parent[it.key] = it.key);
-      (D.bundles || []).forEach(b => {
-        const ks = todo.filter(it => it.frags.some(f => b.fragments.includes(f))).map(it => it.key);
-        ks.slice(1).forEach(k => { parent[find(k)] = find(ks[0]); });
-      });
-      const gm = {}; todo.forEach(it => (gm[find(it.key)] = gm[find(it.key)] || []).push(it));
-      groups = Object.values(gm);
-    }
-    const gp = g => g.reduce((a, it) => a + (it.pts || 0), 0), gh = g => g.filter(it => it.tier === 'hi').length;
-    groups.sort((a, b) => (kind === 'spread' ? gh(b) - gh(a) : 0) || gp(b) - gp(a));
-    groups.forEach(g => {
-      const h = gh(g);
-      const pick = mem.reduce((m, x) => {
-        if (kind === 'spread' && h && high[x.id] !== high[m.id]) return high[x.id] < high[m.id] ? x : m;
-        return cur[x.id] < cur[m.id] ? x : m;
-      }, mem[0]);
-      g.forEach(it => A[it.key] = pick.id);
-      cur[pick.id] += gp(g); high[pick.id] += h;
-    });
-  });
-  const L = computeLoads(A, items), st = loadStats(L);
-  // 묶음 유지율: 같은 부서 안에서 한 묶음의 업무가 모두 한 사람에게 간 비율
-  let bt = 0, bk = 0;
-  (D.bundles || []).forEach(b => DEPTS.forEach(d => {
-    const its = items.filter(it => it.dept === d && it.frags.some(f => b.fragments.includes(f)));
-    if (its.length < 2) return; bt++; if (new Set(its.map(it => A[it.key])).size === 1) bk++;
-  }));
-  return {kind, assign: A, L, st, bundles: bt ? bk / bt : 1, unassigned: items.filter(it => !A[it.key]).length};
+const PRESETS = [
+  {name:'종합 균형', why:'모든 기준을 고르게 봅니다.', w:{person:3, dept:3, major:2, high:1, bundle:1, stay:1}},
+  {name:'개인 부담 최우선', why:'사람마다 부담 점수를 가장 비슷하게 맞춥니다.', w:{person:8, dept:2, major:1, high:.5, bundle:.3, stay:.5}},
+  {name:'부서 간 균형 최우선', why:'세 부서의 1인 평균 부담을 가장 비슷하게 맞춥니다.', w:{person:2, dept:8, major:1, high:.5, bundle:.3, stay:.3}},
+  {name:'주요 업무 고르게', why:'주요 업무를 사람마다 비슷한 개수로 나눕니다.', w:{person:2, dept:2, major:8, high:1, bundle:.3, stay:.5}},
+  {name:'고강도 분산', why:'🔥 고강도 업무를 서로 다른 사람에게 나눕니다.', w:{person:2, dept:2, major:2, high:8, bundle:.3, stay:.5}},
+  {name:'연관 업무 묶기', why:'연관된 업무를 한 사람에게 모아 인수인계를 쉽게 합니다.', w:{person:2, dept:2, major:1, high:1, bundle:8, stay:.5}},
+  {name:'2026 부서 최대 유지', why:'업무를 되도록 2026 소속 부서에 둡니다.', w:{person:3, dept:2, major:2, high:1, bundle:1, stay:8}},
+  {name:'부서 이동 없음', why:'업무를 지금 부서에서 옮기지 않고, 부서 안에서만 나눕니다.', w:{person:4, dept:1, major:2, high:1, bundle:1, stay:0}, move:false},
+  {name:'부장도 일반 업무 분담', why:'부장에게도 일반 업무를 주어 전체 11명이 함께 나눕니다.', w:{person:3, dept:3, major:2, high:1, bundle:1, stay:1}, heads:true},
+  {name:'사용자 지정', why:'아래에서 정한 기준 비중으로 만듭니다.', custom:true}
+];
+function rng(seed){ let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+/** 한 배치의 기준별 값(0에 가까울수록 좋음) */
+function planTerms(A, items, heads){
+  const L = computeLoads(A, items), st = loadStats(L, heads), pool = Object.values(L).filter(l => heads || !l.t.head);
+  const tot = pool.map(l => l.total), m = avgOf(tot) || 1;
+  const dv = st.dept.filter((v, i) => P.staff.some(t => t.dept === DEPTS[i]));
+  const maj = pool.map(l => l.major), mm = avgOf(maj) || 1;
+  const hi = pool.map(l => l.high), hm = avgOf(hi);
+  let bt = 0, bs = 0;
+  (D.bundles || []).forEach(b => { const its = items.filter(it => it.frags.some(f => b.fragments.includes(f))); if (its.length < 2) return;
+    if (new Set(its.filter(it => it.fixed).map(it => it.toHead ? 'H' + it.dept : it.dept)).size > 1) return; bt++; if (new Set(its.map(it => A[it.key])).size > 1) bs++; });
+  const movable = items.filter(it => !it.fixed), moved = movable.filter(it => { const t = P.staff.find(x => x.id === A[it.key]); return t && t.dept !== it.home; }).length;
+  return {L, st, moved, bundleKept: bt ? 1 - bs / bt : 1,
+    t: {person: sdOf(tot) / m, dept: dv.length > 1 ? sdOf(dv) / (avgOf(dv) || 1) : 0,
+      major: sdOf(maj) / mm + maj.filter(x => x < 0.5).length / Math.max(1, maj.length) * (mm >= 1 ? 1 : 0),
+      high: sdOf(hi) / (hm + 0.5), bundle: bt ? bs / bt : 0, stay: movable.length ? moved / movable.length : 0}};
 }
-let PLANS = null;   // 자동 배정 안 계산 결과(화면에 보여 줄 때만)
+const objective = (terms, w) => { const ws = OBJ.reduce((a, o) => a + (+w[o.k] || 0), 0) || 1; return OBJ.reduce((a, o) => a + (+w[o.k] || 0) * terms.t[o.k], 0) / ws; };
+function optimize(preset, seed){
+  let best = null;
+  for (let r = 0; r < 3; r++){ const o = optimizeOnce(preset, seed + r * 104729, r); if (!best || o.J < best.J) best = o; }
+  return best;
+}
+function optimizeOnce(preset, seed, restart){
+  const w = preset.custom ? P.custom.w : preset.w, move = preset.custom ? P.custom.move : preset.move !== false, heads = preset.custom ? P.custom.heads : !!preset.heads;
+  const items = planItems(), A = {}, rand = rng(seed);
+  const staff = P.staff, lock = new Set();
+  // 고정: 부장 고유 업무·부장에게 주는 업무는 그 부서 부장, 직접 옮긴 업무(유지 선택 시)는 그대로
+  items.forEach(it => {
+    if (it.toHead){ const h = headOf(it.dept); if (h) { A[it.key] = h.id; lock.add(it.key); } return; }
+    const t = staff.find(x => x.id === P.assign[it.key]);
+    if (t && P.keepManual && P.manual[it.key]) { A[it.key] = t.id; lock.add(it.key); }
+  });
+  const elig = {};
+  items.forEach(it => {
+    if (lock.has(it.key)) return;
+    let c = staff.filter(t => (heads || !t.head) && (it.fixed || !move ? t.dept === it.dept : true));
+    if (!c.length) c = staff.filter(t => t.dept === it.dept);
+    elig[it.key] = c.map(t => t.id);
+  });
+  const free = items.filter(it => elig[it.key] && elig[it.key].length);
+  // 첫 배치: 점수 큰 업무부터 그때 부담이 가장 적은 사람(같은 부서를 약간 우선)
+  const cur = {}; staff.forEach(t => cur[t.id] = 0);
+  items.forEach(it => { if (A[it.key]) cur[A[it.key]] += it.pts || 0; });
+  // 다시 시작할 때는 순서를 섞어 다른 출발점에서 찾는다
+  const order = [...free].sort((a, b) => (b.pts || 0) - (a.pts || 0));
+  if (restart) for (let i = order.length - 1; i > 0; i--){ const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+  order.forEach(it => {
+    const pick = elig[it.key].reduce((m, id) => { const t = staff.find(x => x.id === id), mt = staff.find(x => x.id === m);
+      const cv = cur[id] + (t.dept === it.dept ? 0 : 0.3), cm = cur[m] + (mt.dept === it.dept ? 0 : 0.3); return cv < cm ? id : m; }, elig[it.key][0]);
+    A[it.key] = pick; cur[pick] += it.pts || 0;
+  });
+  let J = objective(planTerms(A, items, heads), w), best = Object.assign({}, A), bestJ = J;
+  const N = 5000;
+  for (let i = 0; i < N && free.length; i++){
+    const T = 0.02 * (1 - i / N) + 0.0005, it = free[Math.floor(rand() * free.length)], old = A[it.key];
+    let undo;
+    if (rand() < 0.35 && free.length > 1){   // 두 업무 맞바꾸기
+      const it2 = free[Math.floor(rand() * free.length)], o2 = A[it2.key];
+      if (o2 === old || !elig[it.key].includes(o2) || !elig[it2.key].includes(old)) continue;
+      A[it.key] = o2; A[it2.key] = old; undo = () => { A[it.key] = old; A[it2.key] = o2; };
+    } else {                                  // 한 업무 옮기기
+      const c = elig[it.key]; if (c.length < 2) continue;
+      const to = c[Math.floor(rand() * c.length)]; if (to === old) continue;
+      A[it.key] = to; undo = () => { A[it.key] = old; };
+    }
+    const J2 = objective(planTerms(A, items, heads), w);
+    if (J2 <= J || rand() < Math.exp(-(J2 - J) / T)) { J = J2; if (J < bestJ) { bestJ = J; best = Object.assign({}, A); } }
+    else undo();
+  }
+  const terms = planTerms(best, items, heads);
+  return {preset, assign: best, heads, move, J: bestJ, terms, mine: objective(terms, P.custom.w), unassigned: items.filter(it => !best[it.key]).length};
+}
+let PLANS = null, planPreview = null;   // 자동 배정 안(화면에 보여 줄 때만)
 
-/** 부원 8명(전체 11명 − 부장 3명)을 부서별 업무 점수에 비례해 나눈 추천 인원 */
+/** 부원 8명(전체 11명 − 부장 3명)을 부서별 업무 점수에 비례해 나눈 추천 인원(부장 고유 업무 제외) */
 function suggestSeats(items){
   const members = STAFF_TOTAL - DEPTS.length;
-  const tot = DEPTS.map(d => items.filter(it => it.dept === d).reduce((a, it) => a + (it.pts || 0), 0)), sum = tot.reduce((a, b) => a + b, 0) || 1;
+  const tot = DEPTS.map(d => items.filter(it => it.dept === d && !it.toHead).reduce((a, it) => a + (it.pts || 0), 0)), sum = tot.reduce((a, b) => a + b, 0) || 1;
   const raw = tot.map(t => t / sum * members), seats = raw.map(x => Math.max(1, Math.floor(x)));
   while (seats.reduce((a, b) => a + b, 0) < members){ let bi = 0, bv = -Infinity; raw.forEach((x, i) => { const v = x - seats[i]; if (v > bv) { bv = v; bi = i; } }); seats[bi]++; }
   while (seats.reduce((a, b) => a + b, 0) > members){ let bi = -1, bv = Infinity; raw.forEach((x, i) => { const v = x - seats[i]; if (seats[i] > 1 && v < bv) { bv = v; bi = i; } }); if (bi < 0) break; seats[bi]--; }
@@ -1951,12 +2358,15 @@ function suggestSeats(items){
 }
 
 function itemChip(it){
-  return `<div class="it" draggable="true" data-item="${esc(it.key)}" style="--tc:${it.tier ? TIER[it.tier].col : 'var(--line)'}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.fixed ? ' · 부서 고정' : ''} · 누르면 메뉴">
-    ${it.fixed ? '<span class="ico" title="부서 고정">📌</span>' : ''}<span class="nm">${esc(it.name)}${it.parent ? `<br><span class="small muted">${esc(it.parent)}</span>` : ''}</span>
-    ${it.tier === 'hi' ? '<span class="ico" title="고강도">🔥</span>' : ''}<span class="pt">${fmt(it.pts, 1)}</span></div>`;
+  const lockIco = it.toHead ? '<span class="ico" title="부장 고정">👑</span>' : it.fixed ? '<span class="ico" title="부서 고정">📌</span>' : '';
+  return `<div class="it" draggable="${it.head ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head ? 'var(--accent)' : it.tier ? TIER[it.tier].col : 'var(--line)'}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''} · 누르면 메뉴">
+    ${lockIco}<span class="nm">${esc(it.name)}${it.parent ? `<br><span class="small muted">${esc(it.parent)}</span>` : ''}</span>
+    ${it.mw >= 0.5 ? '<span class="tag major" title="주요 업무" style="padding:0 5px">주</span>' : ''}${it.tier === 'hi' ? '<span class="ico" title="고강도">🔥</span>' : ''}<span class="pt">${fmt(it.pts, 1)}</span></div>`;
 }
 function viewPlan(){
-  const items = planItems(), L = computeLoads(), st = loadStats(L);
+  const items = planItems();
+  items.filter(it => it.toHead).forEach(it => { const h = headOf(it.dept); if (h) P.assign[it.key] = h.id; });
+  const L = computeLoads(), st = loadStats(L);
   const assigned = items.filter(it => L[P.assign[it.key]]).length;
   const heads = P.staff.filter(t => t.head).length, total = P.staff.length;
   const maxT = Math.max(st.avg * 1.6, ...Object.values(L).map(l => l.total), 1);
@@ -1966,93 +2376,104 @@ function viewPlan(){
   const cols = DEPTS.map((d, i) => {
     const ppl = P.staff.filter(t => t.dept === d).sort((a, b) => b.head - a.head);
     const pool = items.filter(it => it.dept === d && !L[P.assign[it.key]]).sort((a, b) => (b.pts || 0) - (a.pts || 0));
-    const sum = items.filter(it => it.dept === d).reduce((a, it) => a + (it.pts || 0), 0), mem = ppl.filter(t => !t.head).length;
+    const sum = ppl.reduce((a, t) => a + L[t.id].total, 0), mem = ppl.filter(t => !t.head).length;
     return `<div class="col pcol" style="--c:${DCOL[i]};--cs:${DSOFT[i]}"><div class="col-h"><h3>${d}</h3>
-      <div class="sub">${ppl.length}명(부장 ${ppl.filter(t => t.head).length} + 부원 ${mem}) · 업무 점수 합 <b>${fmt(sum, 1)}</b> · 부원 1인 평균 <b>${mem ? fmt(sum / mem, 1) : '-'}</b></div>
+      <div class="sub">${ppl.length}명(부장 ${ppl.filter(t => t.head).length} + 부원 ${mem}) · 배정 점수 합 <b>${fmt(sum, 1)}</b> · 1인 평균(부장 포함) <b>${ppl.length ? fmt(sum / ppl.length, 1) : '-'}</b></div>
       <div class="row no-print" style="margin-top:6px"><button type="button" class="btn sm" data-seat="${d}|-1" ${mem < 1 ? 'disabled' : ''}>부원 −</button><button type="button" class="btn sm" data-seat="${d}|1">부원 +</button></div></div>
       <div class="col-b">
         <div class="pool" data-drop="pool|${d}"><h4>미배정 ${pool.length}개 ${pool.length ? '· 사람 칸으로 끌어 놓거나 눌러서 배정' : ''}</h4><div class="items">${pool.map(itemChip).join('')}</div></div>
         ${ppl.map(t => { const l = L[t.id], dev = st.avg ? (l.total - st.avg) / st.avg : 0;
-          const c = t.head ? 'var(--d0)' : Math.abs(dev) <= 0.1 ? 'var(--ok)' : dev > 0 ? 'var(--hi)' : 'var(--mid)';
+          const c = Math.abs(dev) <= 0.1 ? 'var(--ok)' : dev > 0 ? 'var(--hi)' : 'var(--mid)';
           return `<div class="person ${t.head ? 'head' : ''}" data-drop="${t.id}">
             <div class="ph">${t.head ? '<span class="tag major">부장</span>' : ''}<input type="text" data-sname="${t.id}" value="${esc(t.name)}" placeholder="${esc(staffName(Object.assign({}, t, {name:''})))} (이름)" aria-label="이름">
               <input type="number" min="0" max="30" data-shours="${t.id}" value="${t.hours || ''}" placeholder="시수" title="주당 수업 시수(시수 보정용)" aria-label="수업 시수"></div>
-            <div class="row small"><span>부담 <b>${fmt(l.total, 1)}</b></span>${l.high ? `<span class="ico" title="고강도 업무 수">🔥×${l.high}</span>` : ''}${l.adj ? `<span class="muted">시수 보정 ${l.adj > 0 ? '+' : ''}${fmt(l.adj, 1)}</span>` : ''}${t.head && P.headLoad ? `<span class="muted">부장 +${P.headLoad}</span>` : ''}</div>
+            <div class="row small"><span>부담 <b>${fmt(l.total, 1)}</b></span><span class="muted">주요 ${fmt(l.major, 1).replace(/\.0$/, '')}개</span>${l.high ? `<span class="ico" title="고강도 업무 수">🔥×${l.high}</span>` : ''}${l.adj ? `<span class="muted">시수 보정 ${l.adj > 0 ? '+' : ''}${fmt(l.adj, 1)}</span>` : ''}</div>
             <div class="load" title="초록 띠 = 부원 평균 ±10%"><span class="band" style="left:${st.avg * .9 / maxT * 100}%;width:${st.avg * .2 / maxT * 100}%"></span><i style="width:${Math.max(0, l.total) / maxT * 100}%;background:${c}"></i><b style="left:${st.avg / maxT * 100}%"></b></div>
-            <div class="items">${l.items.sort((a, b) => (b.pts || 0) - (a.pts || 0)).map(itemChip).join('') || `<span class="small muted">${t.head ? '부장 고유 업무만(필요하면 끌어 놓기)' : '업무를 끌어 놓으세요'}</span>`}</div></div>`; }).join('')}
+            <div class="items">${l.items.sort((a, b) => (b.head - a.head) || (b.pts || 0) - (a.pts || 0)).map(itemChip).join('') || '<span class="small muted">업무를 끌어 놓으세요</span>'}</div></div>`; }).join('')}
       </div></div>`;
   }).join('');
 
   return `<div class="notice warn small">교사 이름은 이 브라우저에만 저장되고 서버로 보내지 않습니다. 공용 PC라면 작업 후 <b>편성안 파일로 저장</b>하고 브라우저 기록을 지우세요.</div>
     <div class="plan-top">
       <div class="stat"><b style="color:${total === STAFF_TOTAL ? 'var(--ok)' : 'var(--err)'}">${total} / ${STAFF_TOTAL}명</b><span>부장 ${heads} + 부원 ${total - heads}</span></div>
-      <div class="stat"><b>${assigned} / ${items.length}</b><span>배정한 업무</span></div>
-      <div class="stat"><b>${fmt(st.avg, 1)}</b><span>부원 1인 평균 부담</span></div>
+      <div class="stat"><b>${assigned} / ${items.length}</b><span>배정한 업무(부장 고유 업무 포함)</span></div>
       <div class="stat"><b>${fmt(st.range, 1)}</b><span>부원 부담 격차(최대−최소)</span></div>
+      <div class="stat"><b>${fmt(st.deptGap, 1)}</b><span>부서 간 1인 평균 격차<br>${DEPTS.map((d, i) => d.slice(0, 2) + ' ' + fmt(st.dept[i], 1)).join(' · ')}</span></div>
+      <div class="stat"><b>${fmt(st.majMin, 1).replace(/\.0$/, '')}~${fmt(st.majMax, 1).replace(/\.0$/, '')}개</b><span>부원별 주요 업무 수</span></div>
       <div class="stat"><b>${st.maxHigh}개</b><span>한 사람 최다 🔥 고강도</span></div>
     </div>
     ${total !== STAFF_TOTAL ? `<div class="notice err">전체 인원이 ${STAFF_TOTAL}명이 되도록 부서별 부원 수를 맞춰 주세요(지금 ${total}명).</div>` : ''}
-    ${!sameSeat ? `<div class="notice info small">업무 점수에 비례한 <b>추천 부원 수</b>: ${DEPTS.map((d, i) => `${d} ${sug.seats[i]}명`).join(', ')} (지금 ${curSeats.join('·')}명). <button type="button" class="btn sm" data-act="apply-seats">추천 인원으로 바꾸기</button></div>` : ''}
-    <div class="card no-print"><div class="row"><h2 style="margin:0">자동 배정</h2><span class="muted small">부장을 뺀 부원에게, 업무가 속한 부서 안에서만 배정합니다.</span><span class="sp"></span>
+    ${!sameSeat ? `<div class="notice info small">업무 점수에 비례한 <b>추천 부원 수</b>: ${DEPTS.map((d, i) => `${d} ${sug.seats[i]}명`).join(', ')} (지금 ${curSeats.join('·')}명). 업무를 부서 사이로 옮기지 않는 경우에 참고하세요. <button type="button" class="btn sm" data-act="apply-seats">추천 인원으로 바꾸기</button></div>` : ''}
+    <div class="card no-print"><div class="row"><h2 style="margin:0">자동 배정 제안</h2><span class="muted small">고정 업무(📌 부서, 👑 부장)는 그대로 두고 나머지를 배치합니다.</span><span class="sp"></span>
       <label class="small"><input type="checkbox" data-pb="keepManual" ${P.keepManual ? 'checked' : ''}> 직접 옮긴 업무는 유지</label>
-      <button type="button" class="btn primary" data-act="plans">세 가지 안 비교하기</button>
+      <button type="button" class="btn primary" data-act="plans">10가지 안 만들기</button>
       <button type="button" class="btn danger sm" data-act="clear-assign">배정 모두 지우기</button></div>
+      ${customPanel()}
       ${PLANS ? plansView() : ''}</div>
     <div class="cols">${cols}</div>
-    <p class="muted small">📌 = 부서 고정(공동교육과정Ⅰ·Ⅱ → 온라인공동교육과정부, 강사·생기부·일과 → 교무기획부, 홍보·설명회·대학 연계 → 교육과정부, 평가는 두 영역으로 나눠 고정). 막대 색: 초록 평균 ±10%, 빨강 많음, 주황 적음. 업무를 누르면 담당 변경·부서 이동·쪼개기 메뉴가 나옵니다.</p>
+    <p class="muted small">👑 = 부장 고정(각 부장 고유 업무, 온라인공동교육과정부장 ← 공동교육과정Ⅰ). 📌 = 부서 고정(공동교육과정Ⅱ → 온라인공동교육과정부, 강사·생기부·일과 → 교무기획부, 홍보·설명회·대학 연계 → 교육과정부, 평가는 두 영역으로 나눠 고정). '주' = 주요 업무. 막대 색: 초록 평균 ±10%, 빨강 많음, 주황 적음. 업무를 누르면 담당 변경·부서 이동·쪼개기 메뉴가 나옵니다.</p>
     ${settingsCard()}`;
 }
+function customPanel(){
+  const c = P.custom;
+  return `<details class="set" style="margin-top:10px" ${PLANS ? '' : 'open'}><summary>기준 비중 정하기(사용자 지정 안과 추천 순위에 쓰임)</summary>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 18px;margin-top:8px">
+      ${OBJ.map(o => `<label class="small" title="${esc(o.hint)}" style="display:grid;grid-template-columns:110px 1fr 26px;gap:6px;align-items:center">${o.name}<input type="range" min="0" max="10" step="1" data-cw="${o.k}" value="${esc(c.w[o.k])}"><b>${c.w[o.k]}</b></label>`).join('')}
+    </div>
+    <div class="row small" style="margin-top:6px"><label><input type="checkbox" data-cb="move" ${c.move ? 'checked' : ''}> 업무를 다른 부서로 옮겨도 됨(고정 업무 제외)</label>
+      <label><input type="checkbox" data-cb="heads" ${c.heads ? 'checked' : ''}> 부장에게도 일반 업무 배정</label></div>
+    <p class="muted small" style="margin:4px 0 0">0이면 그 기준은 보지 않습니다. 비중을 바꾸고 '10가지 안 만들기'를 누르면 사용자 지정 안이 다시 만들어지고, 열 가지 안의 순위도 이 비중으로 다시 매겨집니다.</p></details>`;
+}
 function plansView(){
-  const rk = p => [Math.round(p.st.inRange * 100), p.st.maxHigh, Math.round(p.st.sd * 100)];
-  const better = (a, b) => { const x = rk(a), y = rk(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
-  const best = PLANS.reduce((m, p) => better(p, m) ? p : m, PLANS[0]);
-  const minIn = Math.min(...PLANS.map(p => p.st.inRange));
-  const minHigh = Math.min(...PLANS.map(p => p.st.maxHigh)), maxB = Math.max(...PLANS.map(p => p.bundles));
-  return `<div class="plans" style="margin-top:12px">${PLANS.map(p => {
-    const k = PLAN_KINDS.find(x => x.k === p.kind), ms = Object.values(p.L).filter(l => !l.t.head).sort((a, b) => DEPTS.indexOf(a.t.dept) - DEPTS.indexOf(b.t.dept) || b.total - a.total);
-    const mx = Math.max(...ms.map(l => l.total), 1);
-    return `<div class="plan ${p === best ? 'rec' : ''}"><h3>${k.name} ${p === best ? '<span class="tag major">추천</span>' : ''}</h3><div class="why">${k.why}</div>
-      <table><tbody>
-        <tr><td>부서 안 최대 격차</td><td class="num"><b>${fmt(p.st.inRange, 2)}</b>${Math.abs(p.st.inRange - minIn) < 0.005 ? ' ✓' : ''}</td></tr>
-        <tr><td>전체 격차(최대−최소)</td><td class="num">${fmt(p.st.range, 2)}</td></tr>
-        <tr><td>부담 표준편차</td><td class="num">${fmt(p.st.sd, 2)}</td></tr>
-        <tr><td>한 사람 최다 🔥 고강도</td><td class="num"><b>${p.st.maxHigh}개</b>${p.st.maxHigh === minHigh ? ' ✓' : ''}</td></tr>
-        <tr><td>연관 업무 묶음 유지</td><td class="num">${Math.round(p.bundles * 100)}%${p.bundles === maxB ? ' ✓' : ''}</td></tr>
-        ${p.unassigned ? `<tr><td colspan="2" style="color:var(--err)">부원이 없는 부서의 업무 ${p.unassigned}개는 남습니다</td></tr>` : ''}
-      </tbody></table>
-      <div class="pbars">${ms.map(l => `<div><span title="${esc(staffName(l.t))}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"><span class="dot" style="background:${DCOL[dIdx(l.t.dept)]}"></span>${esc(staffName(l.t))}</span><span class="lb"><i style="width:${l.total / mx * 100}%;background:${DCOL[dIdx(l.t.dept)]}"></i></span><span class="num">${fmt(l.total, 1)}</span></div>`).join('')}</div>
-      <button type="button" class="btn ${p === best ? 'primary' : ''}" data-applyplan="${p.kind}" style="width:100%">이 안 적용</button></div>`;
-  }).join('')}</div>
-  <p class="muted small">추천 = 같은 부서 부원끼리의 부담 격차가 가장 작은 안(같으면 고강도 업무가 더 고르게, 그다음 표준편차가 작은 안). 부서 사이의 차이는 자동 배정으로 줄일 수 없으니 위의 추천 부원 수로 조정하세요. ✓ = 그 지표에서 가장 좋은 안. 적용한 뒤에도 업무를 끌어 옮겨 고칠 수 있습니다.</p>`;
+  const best = PLANS.reduce((m, p) => p.mine < m.mine ? p : m, PLANS[0]);
+  const col = (k, better) => { const v = PLANS.map(p => k(p)); const b = better === 'min' ? Math.min(...v) : Math.max(...v); return p => Math.abs(k(p) - b) < 1e-6; };
+  const bP = col(p => p.terms.st.range, 'min'), bD = col(p => p.terms.st.deptGap, 'min'), bM = col(p => p.terms.st.majMax - p.terms.st.majMin, 'min'), bH = col(p => p.terms.st.maxHigh, 'min'), bB = col(p => p.terms.bundleKept, 'max');
+  const ck = ok => ok ? ' <span style="color:var(--ok)">✓</span>' : '';
+  const rows = PLANS.map((p, i) => {
+    const s = p.terms.st;
+    return `<tr class="${p === best ? 'sel' : ''}"><td class="num">${i + 1}</td><td><b>${esc(p.preset.name)}</b>${p === best ? ' <span class="tag major">추천</span>' : ''}<div class="small muted">${esc(p.preset.why)}${p.heads ? ' · 부장 포함' : ''}${p.move ? '' : ' · 부서 이동 없음'}</div></td>
+      <td class="num">${fmt(s.range, 2)}${ck(bP(p))}</td><td class="num">${fmt(s.deptGap, 2)}${ck(bD(p))}</td><td class="num">${fmt(s.majMin, 1).replace(/\.0$/, '')}~${fmt(s.majMax, 1).replace(/\.0$/, '')}${ck(bM(p))}</td>
+      <td class="num">${s.maxHigh}${ck(bH(p))}</td><td class="num">${Math.round(p.terms.bundleKept * 100)}%${ck(bB(p))}</td><td class="num">${p.terms.moved}</td><td class="num"><b>${fmt(p.mine * 100, 1)}</b></td>
+      <td style="white-space:nowrap"><button type="button" class="btn sm" data-preview="${i}">${planPreview === i ? '닫기' : '보기'}</button> <button type="button" class="btn sm ${p === best ? 'primary' : ''}" data-applyplan="${i}">적용</button></td></tr>
+      ${planPreview === i ? `<tr><td></td><td colspan="9">${previewBars(p)}</td></tr>` : ''}`;
+  }).join('');
+  return `<div style="overflow-x:auto;margin-top:12px"><table><thead><tr><th class="num">#</th><th>안</th><th class="num">부원 격차</th><th class="num">부서 간 격차</th><th class="num">주요 업무 수</th><th class="num">최다 🔥</th><th class="num">묶음 유지</th><th class="num">부서 이동</th><th class="num" title="기준 비중으로 계산한 종합 점수. 작을수록 좋음">종합(낮을수록 좋음)</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="muted small">부원 격차 = 부원 부담 최대−최소, 부서 간 격차 = 부서별 1인 평균 부담(부장 포함) 최대−최소, 주요 업무 수 = 부원 한 명이 맡은 주요 업무 개수 범위, 부서 이동 = 2026 소속 부서와 다른 부서로 간 업무 수. ✓ = 그 지표에서 가장 좋은 안. 추천 = 위에서 정한 기준 비중으로 계산한 종합 점수가 가장 낮은 안.${PLANS.some(p => p.unassigned) ? ' 일부 안에는 배정할 사람이 없는 업무가 남습니다.' : ''}</p>`;
+}
+function previewBars(p){
+  const L = p.terms.L, all = Object.values(L), mx = Math.max(...all.map(l => l.total), 1);
+  return `<div class="cols" style="gap:10px">${DEPTS.map((d, i) => `<div><b class="small" style="color:${DCOL[i]}">${d} · 1인 평균 ${fmt(p.terms.st.dept[i], 1)}</b><div class="pbars">${all.filter(l => l.t.dept === d).sort((a, b) => b.t.head - a.t.head).map(l => `<div><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.items.map(it => it.name).join(', '))}">${esc(staffName(l.t))}</span><span class="lb"><i style="width:${l.total / mx * 100}%;background:${DCOL[i]}"></i></span><span class="num">${fmt(l.total, 1)}</span></div>`).join('')}</div></div>`).join('')}</div>`;
 }
 function settingsCard(){
-  return `<details class="card set no-print"><summary>점수·가산점·보정 기준</summary>
-    <div class="row small" style="margin-top:10px"><label>평가 업무 중 교육과정 영역 비율 <input type="number" min="0" max="100" step="5" data-p="evalShare" value="${esc(P.evalShare)}">%</label>
+  const med = medianMajor();
+  return `<details class="card set no-print"><summary>점수·부장 업무·가산점·보정 기준</summary>
+    <div class="row small" style="margin-top:10px"><b>부장 고유 업무 점수</b>${DEPTS.map((d, i) => `<label>${d.replace(/부$/, '')}부장 <input type="number" min="0" max="6" step="0.5" data-hd="${i}" value="${esc((P.headDutyMul || [])[i] ?? 0)}">배</label>`).join('')}
+      <span class="muted">= 주요 업무 곤란도 중앙값(${fmt(med)}) × 배수. 협의해서 정하세요.</span></div>
+    <div class="row small" style="margin-top:8px"><label>평가 업무 중 교육과정 영역 비율 <input type="number" min="0" max="100" step="5" data-p="evalShare" value="${esc(P.evalShare)}">%</label>
       <span class="muted">(나머지는 온라인공동교육과정 영역)</span></div>
-    <div class="row small" style="margin-top:8px"><label>부장 기본 부담 +<input type="number" step="0.5" min="0" data-p="headLoad" value="${esc(P.headLoad)}"></label>
-      <label>수업 시수 보정 계수 <input type="number" step="0.05" min="0" data-p="hoursCoef" value="${esc(P.hoursCoef)}"></label>
+    <div class="row small" style="margin-top:8px"><label>수업 시수 보정 계수 <input type="number" step="0.05" min="0" data-p="hoursCoef" value="${esc(P.hoursCoef)}"></label>
       <span class="muted">시수 보정 = 계수 × (평균 시수 − 본인 시수). 0이면 쓰지 않습니다.</span></div>
     <div class="row small" style="margin-top:8px">${BONUS.map(x => `<label>${x.name} +<input type="number" step="0.05" min="0" data-bp="${x.k}" value="${esc(P.bonusPts[x.k])}"></label>`).join('')}
       <label>가산점 상한 +<input type="number" step="0.1" min="0" data-p="bonusCap" value="${esc(P.bonusCap)}"></label></div>
     <div style="overflow-x:auto;margin-top:10px"><table><thead><tr><th>업무</th><th class="num">곤란도</th>${BONUS.map(x => `<th>${x.name}</th>`).join('')}<th class="num">점수</th></tr></thead><tbody>
       ${units.map(u => { const r = resultOf(u.id), b = P.bonus[u.id] || {};
         return `<tr><td>${esc(u.name)}${r && r.vacRate >= 50 && !b.vac ? ' <span class="tag warn" title="응답자 절반 이상이 방학 근무">방학 가산 검토</span>' : ''}</td><td class="num">${fmt(r?.score)}</td>${BONUS.map(x => `<td><input type="checkbox" data-bonus="${u.id}|${x.k}" ${b[x.k] ? 'checked' : ''} aria-label="${esc(u.name + ' ' + x.name)}"></td>`).join('')}<td class="num"><b>${fmt(unitPoints(u.id))}</b></td></tr>`; }).join('')}</tbody></table></div>
-    <p class="muted small">업무 점수 = 설문 곤란도(절사평균) + 가산점(상한까지). 가산점·보정 기준은 인사자문위원회에서 확정하세요.</p></details>`;
+    <p class="muted small">업무 점수 = 곤란도(계산 기준 탭의 방식) + 가산점(상한까지). 가산점·보정 기준은 인사자문위원회에서 확정하세요.</p></details>`;
 }
 function itemMenu(){
   const it = planItems().find(x => x.key === menu.key);
   if (!it) return '';
-  const ppl = P.staff.filter(t => t.dept === it.dept).sort((a, b) => b.head - a.head), u = unitById(it.uid);
-  const canSplit = it.key.startsWith('U:') && u.fragments.length > 1, canJoin = it.key.startsWith('F:');
+  const ppl = P.staff.filter(t => t.dept === it.dept && (!it.toHead || t.head)).sort((a, b) => b.head - a.head), u = it.uid ? unitById(it.uid) : null;
+  const canSplit = it.key.startsWith('U:') && u && u.fragments.length > 1, canJoin = it.key.startsWith('F:');
   return `<div class="menu" style="left:${menu.x}px;top:${menu.y}px" role="menu">
     <div class="mh"><b>${esc(it.name)}</b> · ${fmt(it.pts, 2)}점</div>
-    <div class="mh">담당 정하기</div>
+    ${it.head ? `<div class="mh">${esc(it.text || '')}</div><div class="mh">👑 부장 고정 · 점수는 '점수·부장 업무' 설정에서 바꿉니다</div>` : `<div class="mh">담당 정하기</div>
     ${ppl.map(t => `<button type="button" data-to="${t.id}">${P.assign[it.key] === t.id ? '✓ ' : ''}${esc(staffName(t))}${t.head ? ' (부장)' : ''}</button>`).join('')}
-    <button type="button" data-to="">미배정으로</button>
-    ${!it.fixed ? `<hr><div class="mh">다른 부서로 옮기기</div>${DEPTS.filter(d => d !== it.dept).map(d => `<button type="button" data-movedept="${d}">→ ${d}</button>`).join('')}` : '<hr><div class="mh">📌 부서 고정 업무</div>'}
+    ${it.toHead ? '' : '<button type="button" data-to="">미배정으로</button>'}
+    ${!it.fixed ? `<hr><div class="mh">다른 부서로 옮기기</div>${DEPTS.filter(d => d !== it.dept).map(d => `<button type="button" data-movedept="${d}">→ ${d}</button>`).join('')}` : `<hr><div class="mh">${it.toHead ? '👑 부장 고정 업무' : '📌 부서 고정 업무'}</div>`}
     ${canSplit ? `<hr><button type="button" data-splitu="${it.uid}">세부 업무 ${u.fragments.length}개로 쪼개기</button>` : ''}
     ${canJoin ? `<hr><button type="button" data-joinu="${it.uid}">다시 하나로 합치기</button>` : ''}
-    <hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button></div>`;
+    <hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button>`}</div>`;
 }
 
 /* ---------- 분장표 출력 ---------- */
@@ -2062,15 +2483,13 @@ function viewOutput(){
   const blocks = DEPTS.map((d, i) => {
     const ts = P.staff.filter(t => t.dept === d).sort((a, b) => b.head - a.head);
     if (!ts.length) return '';
-    const ex = (D.excluded || []).find(e => e.dept === d);
     return `<div class="out-dept" style="--c:${DCOL[i]}"><h3>${esc(d)}</h3><table><thead><tr><th style="width:130px">담당</th><th>업무</th><th>업무 내용</th><th class="num">점수</th></tr></thead><tbody>
       ${ts.map(t => { const l = L[t.id], its = l.items;
-        const headRow = t.head && ex ? [{name:'부장 업무', frags:[], text: ex.tasks}] : [];
-        const rows = headRow.concat(its);
+        const rows = its;
         if (!rows.length) return `<tr><td><b>${esc(staffName(t))}</b></td><td colspan="3" class="muted">배정된 업무 없음</td></tr>`;
         return rows.map((it, k) => `<tr>${k === 0 ? `<td rowspan="${rows.length}"><b>${esc(staffName(t))}</b>${t.head ? '<br><span class="tag major">부장</span>' : ''}<br><span class="muted small">합계 ${fmt(l.total)}</span></td>` : ''}
           <td>${it.parent ? esc(it.parent) + ' 중<br>' : ''}<b>${esc(it.name)}</b></td>
-          <td class="small">${it.text ? esc(it.text) : it.frags.map(f => esc(frag(f)?.origin || frag(f)?.name)).join('<br>')}</td><td class="num">${it.text ? '' : fmt(it.pts)}</td></tr>`).join(''); }).join('')}
+          <td class="small">${it.text ? esc(it.text) : it.frags.map(f => esc(frag(f)?.origin || frag(f)?.name)).join('<br>')}</td><td class="num">${fmt(it.pts)}</td></tr>`).join(''); }).join('')}
       </tbody></table></div>`;
   }).join('');
   return `<div class="card"><div class="row no-print"><h2 style="margin:0">2027학년도 업무분장표(안)</h2><span class="sp"></span>
@@ -2079,14 +2498,14 @@ function viewOutput(){
     <h2 class="print-only">2027학년도 업무분장표(안)</h2>
     ${un.length ? `<div class="notice warn no-print">아직 담당이 없는 업무가 ${un.length}개 있습니다: ${un.slice(0, 8).map(it => esc(it.name)).join(', ')}${un.length > 8 ? ' …' : ''}</div>` : ''}
     ${blocks}
-    <p class="small muted">점수 = 설문 곤란도(절사평균) + 가산점(상한 ${P.bonusCap}). 쪼갠 업무는 세부 업무 수로 똑같이 나누고, 평가는 교육과정 ${P.evalShare}% · 온라인공동교육과정 ${100 - P.evalShare}%로 나눔. 기초 데이터: 2026학년도 업무 곤란도 조사.</p></div>`;
+    <p class="small muted">점수 = 곤란도(계산 기준 탭의 방식) + 가산점(상한 ${P.bonusCap}). 부장 고유 업무 = 주요 업무 곤란도 중앙값 × 배수. 쪼갠 업무는 세부 업무 수로 똑같이 나누고, 평가는 교육과정 ${P.evalShare}% · 온라인공동교육과정 ${100 - P.evalShare}%로 나눔. 기초 데이터: 2026학년도 업무 곤란도 조사.</p></div>`;
 }
 function csv(){
   const L = computeLoads(), lines = [['부서','담당','부장','업무','세부 업무','업무 내용(2026 원문)','점수','교사 합계']];
   P.staff.slice().sort((a, b) => DEPTS.indexOf(a.dept) - DEPTS.indexOf(b.dept) || b.head - a.head).forEach(t => {
     const l = L[t.id];
     if (!l.items.length) lines.push([t.dept, staffName(t), t.head ? 'O' : '', '', '', '', '', r2(l.total)]);
-    l.items.forEach(it => lines.push([t.dept, staffName(t), t.head ? 'O' : '', it.parent || it.name, it.parent ? it.name : '', it.frags.map(f => frag(f)?.origin || '').join(' / '), it.pts == null ? '' : r2(it.pts), r2(l.total)]));
+    l.items.forEach(it => lines.push([t.dept, staffName(t), t.head ? 'O' : '', it.parent || it.name, it.parent ? it.name : '', it.text || it.frags.map(f => frag(f)?.origin || '').join(' / '), it.pts == null ? '' : r2(it.pts), r2(l.total)]));
   });
   planItems().filter(it => !L[P.assign[it.key]]).forEach(it => lines.push([it.dept, '(미배정)', '', it.parent || it.name, it.parent ? it.name : '', '', it.pts == null ? '' : r2(it.pts), '']));
   download('2027_업무분장표(안).csv', '﻿' + lines.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n'), 'text/csv');
@@ -2100,32 +2519,38 @@ function download(name, text, type){
 
 /* ---------- 예시 데이터 ---------- */
 function demoResults(){
-  const rnd = (m, s) => { let x = 0; for (let i = 0; i < 6; i++) x += Math.random(); return Math.min(5, Math.max(1, m + (x - 3) * s)); };
+  // 실제 서버 결과와 같은 모양: 사람마다 항목 점수·고른 시기 묶음(vectors)을 만들고, 이전 방식 요약도 함께 만든다
+  const rnd = (m, sp) => { let x = 0; for (let i = 0; i < 6; i++) x += Math.random(); return Math.min(5, Math.max(1, m + (x - 3) * sp)); };
   const crits = D.criteria.map(c => ({id:c.id, name:c.name, weight:c.weight}));
   const n = 28, head = ['단위ID','단위명','주요업무','응답자 수','곤란도 점수(절사평균)','단순 평균','표준편차','비고', ...crits.map(c => c.name + ' 평균'), '방학 근무 응답률','의견 수'];
-  const raw = {}, critRaw = {}, periods = {}, rows = [];
+  const raw = {}, critRaw = {}, periods = {}, vectors = {}, rows = [];
   const pc = D.criteria.find(c => c.type === 'periods');
   units.forEach(u => {
-    const base = u.major ? 2.6 + Math.random() * 1.8 : 1.6 + Math.random() * 2, spread = Math.random() < .2 ? 1.6 : 0.7;
-    const xs = Array.from({length:n}, () => r2(rnd(base, spread)));
-    raw[u.id] = xs; critRaw[u.id] = {};
-    const s = [...xs].sort((a, b) => a - b), cut = Math.floor(n * 0.1), kept = s.slice(cut, n - cut);
-    const mean = xs.reduce((a, b) => a + b, 0) / n, trim = kept.reduce((a, b) => a + b, 0) / kept.length;
-    const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1));
-    const vac = u.major ? Math.round(Math.random() * 70) : '';
-    if (u.major && pc){ periods[u.id] = {}; pc.periods.forEach(p => periods[u.id][p.name] = Math.round(Math.random() * n * (p.kind === 'vacation' ? vac / 100 : 0.6))); }
-    const cm = crits.map(c => {
-      if ((c.id === 'c0') !== !u.major) return '';
-      const b = base + (Math.random() - .5) * 1.2, arr = Array.from({length:n}, () => Math.round(rnd(b, .8)));
-      critRaw[u.id][c.id] = arr; return r2(arr.reduce((a, x) => a + x, 0) / n);
+    const base = u.major ? 2.6 + Math.random() * 1.6 : 1.8 + Math.random() * 2.4, sp = Math.random() < .2 ? 1.6 : 0.8;
+    const busy = Math.random() * .7, vacP = Math.random() * .6;
+    vectors[u.id] = Array.from({length:n}, () => {
+      const v = {s:{}, p:[]};
+      if (u.major){
+        ['c1', 'c2', 'c3'].forEach(c => v.s[c] = Math.round(rnd(base + (Math.random() - .5), sp)));
+        if (pc){ pc.periods.forEach(p => { if (Math.random() < (p.kind === 'vacation' ? vacP : busy)) v.p.push(p.name); });
+          v.s.c4 = Math.max(1, Math.min(5, v.p.filter(x => SEM.includes(x)).length)); if (!v.p.length) v.p.push(pc.noneLabel); }
+      } else v.s.c0 = Math.round(rnd(base, sp));
+      return v;
     });
-    rows.push([u.id, u.name, u.major ? '주요' : '', n, r2(trim), r2(mean), r2(sd), sd >= 1 ? '의견 차이 큼: 협의 필요' : '', ...cm, vac === '' ? '' : vac + '%', Math.floor(Math.random() * 4)]);
+    // 이전(서버) 방식: 항목 점수 그대로 가중 평균
+    const old = vectors[u.id].map(v => { let w = 0, t = 0; Object.keys(v.s).forEach(c => { const k = (crits.find(x => x.id === c) || {}).weight || 0; w += k; t += k * v.s[c]; }); return w ? r2(t / w) : null; }).filter(x => x != null);
+    raw[u.id] = old; critRaw[u.id] = {};
+    const st = describe(old), srt = [...old].sort((x, y) => x - y), cut = Math.floor(n * 0.1), trim = avgOf(srt.slice(cut, n - cut));
+    const vac = u.major ? Math.round(vectors[u.id].filter(v => v.p.some(x => !SEM.includes(x) && x !== (pc && pc.noneLabel))).length / n * 100) : '';
+    if (u.major && pc){ periods[u.id] = {}; [...pc.periods.map(p => p.name), pc.noneLabel].forEach(p => periods[u.id][p] = vectors[u.id].filter(v => v.p.includes(p)).length); }
+    const cm = crits.map(c => { const a2 = vectors[u.id].map(v => v.s[c.id]).filter(x => x != null); if (!a2.length) return ''; critRaw[u.id][c.id] = a2; return r2(avgOf(a2)); });
+    rows.push([u.id, u.name, u.major ? '주요' : '', n, r2(trim), r2(st.mean), r2(st.sd), st.sd >= 1 ? '의견 차이 큼: 협의 필요' : '', ...cm, vac === '' ? '' : vac + '%', Math.floor(Math.random() * 4)]);
   });
   const sample = ['업무 시기가 학기 초에 몰려 힘듭니다.', '두 사람이 나누어 맡으면 좋겠습니다.', 'NEIS 처리량이 많습니다.', '외부 기관 연락이 잦습니다.'];
   const comments = units.flatMap(u => Array.from({length: Math.floor(Math.random() * 3)}, () => ({unit:u.id, name:u.name, text: sample[Math.floor(Math.random() * sample.length)]})));
   const today = new Date(), byDate = {};
   for (let i = 4; i >= 0; i--){ const d = new Date(today - i * 864e5).toISOString().slice(0, 10); byDate[d] = [3, 9, 7, 5, 4][4 - i]; }
-  return {ok:true, demo:true, generatedAt: new Date().toISOString(), summary:{head, rows, submissions:n}, criteria:crits, raw, critRaw, periods, comments, people:{status:{started:2, drafting:3, submitted:n}, byDate}};
+  return {ok:true, demo:true, generatedAt: new Date().toISOString(), summary:{head, rows, submissions:n}, criteria:crits, raw, critRaw, vectors, periods, comments, people:{status:{started:2, drafting:3, submitted:n}, byDate}};
 }
 
 /* =========================================================
@@ -2137,6 +2562,7 @@ function setAssign(key, tid, manual = true){
 }
 function moveItem(key, target){
   const it = planItems().find(x => x.key === key); if (!it) return;
+  if (it.toHead){ const h = headOf(it.dept); if (!h || target !== h.id) { alert(`'${it.name}'은(는) ${it.dept} 부장에게 고정된 업무입니다.`); return; } }
   if (target.startsWith('pool|')) { const d = target.slice(5); if (d !== it.dept && !changeDept(it, d)) return; setAssign(key, ''); }
   else {
     const t = P.staff.find(x => x.id === target); if (!t) return;
@@ -2181,7 +2607,12 @@ document.addEventListener('click', e => {
   const jn = tEl.closest('[data-joinu]'); if (jn){ const u = unitById(jn.dataset.joinu); u.fragments.forEach(f => { delete P.assign['F:' + f]; delete P.manual['F:' + f]; delete P.deptOf['F:' + f]; }); P.split[u.id] = false; menu = null; PLANS = null; savePlan(); return render(); }
   const seat = tEl.closest('[data-seat]'); if (seat){ const [d, n] = seat.dataset.seat.split('|'); changeSeats(d, +n); savePlan(); return render(); }
   const ap = tEl.closest('[data-applyplan]');
-  if (ap){ const p = PLANS.find(x => x.kind === ap.dataset.applyplan); P.assign = Object.assign({}, p.assign); Object.keys(P.manual).forEach(k => { if (!P.assign[k]) delete P.manual[k]; }); PLANS = null; savePlan(); return render(); }
+  if (ap){
+    const p = PLANS[+ap.dataset.applyplan]; P.assign = Object.assign({}, p.assign);
+    planItems().forEach(it => { if (it.fixed) return; const t = P.staff.find(x => x.id === p.assign[it.key]); if (t) P.deptOf[it.key] = t.dept; });
+    Object.keys(P.manual).forEach(k => { if (!P.assign[k]) delete P.manual[k]; }); PLANS = null; planPreview = null; savePlan(); return render();
+  }
+  const pv = tEl.closest('[data-preview]'); if (pv){ planPreview = planPreview === +pv.dataset.preview ? null : +pv.dataset.preview; return render(); }
   const a = tEl.closest('[data-act]'); if (!a) return;
   switch (a.dataset.act){
     case 'close': modal = null; return renderLayer();
@@ -2198,7 +2629,12 @@ document.addEventListener('click', e => {
     case 'save-plan': return download(`2027_편성안_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(P, null, 1), 'application/json');
     case 'cmp-clear': cmp.clear(); return render();
     case 'cmp-open': modal = {type:'cmp'}; return renderLayer();
-    case 'plans': PLANS = PLAN_KINDS.map(k => autoPlan(k.k)); return render();
+    case 'plans': {
+      a.textContent = '계산 중…'; a.disabled = true;
+      setTimeout(() => { PLANS = PRESETS.map((p, i) => optimize(p, 1000 + i * 7919)); planPreview = null; render(); }, 30);
+      return;
+    }
+    case 'calc-reset': Object.assign(S, JSON.parse(JSON.stringify(CALC_DEFAULT))); saveCalc(); PLANS = null; return render();
     case 'apply-seats': {
       const sug = suggestSeats(planItems()).seats;
       DEPTS.forEach((d, i) => { let cur = P.staff.filter(t => t.dept === d && !t.head).length; while (cur < sug[i]) { changeSeats(d, 1); cur++; } });
@@ -2212,8 +2648,16 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target, d = el.dataset;
+  if (d.calc){
+    const [k, cid] = d.calc.split('|');
+    if (k === 'w') S.weights[cid] = Math.max(0, +el.value || 0); else if (k === 'trim' || k === 'kappa') S[k] = +el.value || 0; else S[k] = el.value;
+    saveCalc(); PLANS = null; return render();
+  }
+  if (d.cw){ P.custom.w[d.cw] = +el.value; savePlan(); if (PLANS) PLANS.forEach(p => p.mine = objective(p.terms, P.custom.w)); return render(); }
+  if (d.cb){ P.custom[d.cb] = el.checked; savePlan(); return render(); }
+  if (d.hd){ P.headDutyMul[+d.hd] = Math.max(0, +el.value || 0); PLANS = null; savePlan(); return render(); }
   if (d.cmp){ if (el.checked) { if (cmp.size < 3) cmp.add(d.cmp); } else cmp.delete(d.cmp); return render(); }
-  if (d.ui){ rankFilter = el.value; return render(); }
+  if (d.ui){ kind = el.value; return render(); }
   if (d.sname){ P.staff.find(t => t.id === d.sname).name = el.value.trim().slice(0, 20); savePlan(); return render(); }
   if (d.shours){ P.staff.find(t => t.id === d.shours).hours = Math.max(0, +el.value || 0); }
   else if (d.p){ P[d.p] = el.value === '' ? 0 : +el.value; }
@@ -2250,7 +2694,10 @@ document.addEventListener('dragstart', e => { const c = e.target.closest && e.ta
 document.addEventListener('dragend', () => { dragKey = null; document.querySelectorAll('.over,.drag').forEach(x => x.classList.remove('over', 'drag')); });
 document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('[data-drop]'); if (!z || !dragKey) return; e.preventDefault(); document.querySelectorAll('.over').forEach(x => x !== z && x.classList.remove('over')); z.classList.add('over'); });
 document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('[data-drop]'); if (!z || !dragKey) return; e.preventDefault(); const k = dragKey; dragKey = null; moveItem(k, z.dataset.drop); });
-document.addEventListener('input', e => { if (e.target.id === 'lgId') store.set('duty-admin-lastid', e.target.value.trim()); });
+document.addEventListener('input', e => {
+  if (e.target.id === 'lgId') store.set('duty-admin-lastid', e.target.value.trim());
+  if (e.target.dataset.cw && e.target.nextElementSibling) e.target.nextElementSibling.textContent = e.target.value;
+});
 
 render();
 if (AUTH && AUTH.token) loadResults(true); else checkStatus();

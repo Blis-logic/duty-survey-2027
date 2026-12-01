@@ -329,6 +329,7 @@ function updateSummary() {
  *   summary  : 요약 표(head, rows)
  *   raw      : 업무별 1인 곤란도 목록(분포용, 순서 섞음)
  *   critRaw  : 업무별·항목별 1인 점수 목록(항목마다 따로 섞음)
+ *   vectors  : 업무별 1인 응답 묶음(항목 점수+고른 시기, 섞음). 읽기 전용
  *   periods  : 업무별 시기 선택 수
  *   comments : 업무별 의견(제출ID 없이)
  *   people   : 상태별 인원, 날짜별 제출 수
@@ -355,9 +356,32 @@ function adminData_(ss) {
   return {
     ok: true, generatedAt: new Date().toISOString(),
     summary: { head: r.head, rows: r.table, submissions: r.submissions },
-    criteria: r.crits, raw: r.rawScores, critRaw: r.critRaw, periods: r.periodCounts, comments: comments,
+    criteria: r.crits, raw: r.rawScores, critRaw: r.critRaw, vectors: responseVectors_(ss), periods: r.periodCounts, comments: comments,
     people: { status: status, byDate: byDate }
   };
+}
+
+/**
+ * 분석 도구의 곤란도 계산용: 업무별로 한 사람이 낸 항목 점수와 고른 시기를 한 묶음으로 돌려준다.
+ * 시트를 읽기만 하고 쓰지 않는다. 제출ID·시각은 넣지 않고, 업무마다 순서를 섞어 사람을 이어 볼 수 없게 한다.
+ *   vectors[단위ID] = [{s: {항목ID: 점수}, p: [고른 시기 이름]}, …]
+ */
+function responseVectors_(ss) {
+  var sh = ss.getSheetByName(SHEET.resp);
+  if (!sh || sh.getLastRow() < 2) return {};
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, HEADERS.resp.length).getValues();
+  var by = {};
+  vals.forEach(function (r) {
+    if (r[0] === '' || r[8] === '') return;
+    var uid = String(r[3]), k = String(r[0]);
+    var u = by[uid] || (by[uid] = {});
+    var v = u[k] || (u[k] = { s: {}, p: [] });
+    v.s[String(r[6])] = Number(r[8]);
+    if (r[9]) String(r[9]).replace(/^'/, '').split(', ').forEach(function (n) { if (n && v.p.indexOf(n) < 0) v.p.push(n); });
+  });
+  var out = {};
+  Object.keys(by).forEach(function (uid) { out[uid] = shuffle_(Object.keys(by[uid]).map(function (k) { return by[uid][k]; })); });
+  return out;
 }
 
 /** 메뉴: 비밀번호를 잊은 선생님의 비밀번호를 초기화한다. 다음 접속 때 새 비밀번호로 정해진다. */
