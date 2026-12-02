@@ -145,7 +145,7 @@ function doGet(e) {
   var page = e && e.parameter && e.parameter.page;
   if (page === 'view') {
     // 읽기 전용 공유 화면: 분석 도구 화면을 '보기 전용'으로 연다(로그인 없음, 수정 기능 없음)
-    var html = HtmlService.createHtmlOutputFromFile('Admin').getContent().replace('/*VIEW_MODE*/false', 'true');
+    var html = HtmlService.createHtmlOutputFromFile('Admin').getContent().replace("'__VIEW_OFF__'", "'__VIEW_ON__'");
     return HtmlService.createHtmlOutput(html)
       .setTitle('2027 업무분장 결과 공유(보기 전용)')
       .addMetaTag('viewport', 'width=device-width, initial-scale=1');

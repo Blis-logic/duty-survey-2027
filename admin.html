@@ -388,7 +388,7 @@ const D = window.TASK_DATA;
 const ENDPOINT = (D.survey || {}).endpoint || '';
 const inGas = !!(window.google && window.google.script && window.google.script.run);
 // 보기 전용 공유 화면: 서버가 ?page=view로 열 때 아래 표시를 true로 바꿔 보낸다(GitHub 페이지는 ?view=1)
-const VIEW_FLAG = /*VIEW_MODE*/false;
+const VIEW_FLAG = ['__VIEW_OFF__'].includes('__VIEW_ON__');   // 서버가 ?page=view로 열 때 앞의 표시를 ON으로 바꿔 보낸다
 const VIEW = VIEW_FLAG || /[?&]view=1(&|$)/.test(location.search);
 const VIEW_TABS = ['analysis', 'calc', 'plan', 'output'];
 const VIEW_ACTS = new Set(['close', 'cmp-clear', 'cmp-open', 'csv', 'print', 'export-analysis', 'view-refresh']);
