@@ -167,6 +167,7 @@ body.view .no-view{display:none!important}
 .view-tag{background:#0d9488;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700}
 .share-card{border-left:4px solid #0d9488}
 .err-t{color:var(--err)}
+.tag.xnew{background:#7c3aed;color:#fff;padding:0 5px}
 .menu{position:absolute;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:6px;min-width:230px;max-width:300px}
 .menu .mh{font-size:12.5px;color:var(--muted);padding:4px 8px}
 .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 9px;border-radius:6px;cursor:pointer;font-size:14px}
@@ -506,6 +507,7 @@ if (!P.custom) P.custom = {w: {person:3, dept:3, major:2, high:1, bundle:1, stay
 if (P.peakThr == null) P.peakThr = 50;
 if (!Array.isArray(P.slots)) P.slots = [null, null, null];
 if (!P.pinned) P.pinned = {};   // 📌 핀: 가배정을 고정(자동 배정·끌어 옮기기에서 움직이지 않음)
+if (!Array.isArray(P.extra)) P.extra = [];   // ➕ 새로 추가한 업무 [{id, name, dept, major, pts, text}] (설문 없음, 점수는 직접 입력)
 // 예전 🔒 부서 고정 업무(FIXED·평가 두 영역)는 잠금을 풀고 처음 한 번 핀으로 꽂아 둔다
 if (!P.pinInit){
   Object.keys(FIXED).filter(id => !FIXED_HEAD[id]).forEach(id => { P.pinned['U:' + id] = true; ((D.units.find(u => u.id === id) || {}).fragments || []).forEach(fr => { P.pinned['F:' + fr] = true; }); });
@@ -689,7 +691,7 @@ function setAuth(a, remember){
 }
 /* ---------- 보기 전용 실시간 공유 ---------- */
 const SHARE_AUTO_KEY = 'duty-admin-share-auto', SHARE_AT_KEY = 'duty-admin-share-at';
-const SHARE_P_KEYS = ['staff', 'assign', 'manual', 'deptOf', 'split', 'bonus', 'bonusPts', 'bonusCap', 'hoursCoef', 'evalShare', 'evalMode', 'evalCommon', 'pinned', 'note', 'peakThr'];
+const SHARE_P_KEYS = ['staff', 'assign', 'manual', 'deptOf', 'split', 'bonus', 'bonusPts', 'bonusCap', 'hoursCoef', 'evalShare', 'evalMode', 'evalCommon', 'pinned', 'note', 'peakThr', 'extra'];
 let shareAt = store.get(SHARE_AT_KEY), shareMsg = '', shareTimer = null;
 let SHARED = null, viewSig = '', viewErr = '';   // 보기 화면: 받은 편성안 {at}
 const shareLink = () => ENDPOINT ? ENDPOINT + '?page=view' : '';
@@ -1414,7 +1416,29 @@ function planItems(){
     if (P.split[u.id] && u.fragments.length > 1) u.fragments.forEach(f => out.push({key:'F:' + f, uid:u.id, fid:f, name: frag(f)?.name || f, parent:u.name, frags:[f], pts: pts == null ? null : pts / u.fragments.length, dept: fixed ? dept : (P.deptOf['F:' + f] || dept), home, fixed, toHead, tier, hi, resp, mw: mw / u.fragments.length}));
     else out.push({key:'U:' + u.id, uid:u.id, name:u.name, frags:u.fragments, pts, dept, home, fixed, toHead, tier, hi, resp, mw});
   });
+  // ➕ 새로 추가한 업무: 설문이 없으므로 점수는 직접 넣은 값(비우면 점수 없음)
+  (P.extra || []).forEach(x => out.push({key:'X:' + x.id, uid:null, xid:x.id, extra:true, name:x.name, frags:[], text: x.text || '2027 새 업무(설문 없음)',
+    pts: x.pts === '' || x.pts == null || !isFinite(+x.pts) ? null : +x.pts, dept: P.deptOf['X:' + x.id] || x.dept, home:x.dept, fixed:false, mw: x.major ? 1 : 0, tier:null}));
   return out;
+}
+/** ➕ 새 업무 추가 카드: 이름·부서·구분·점수(선택)·내용 */
+function extraCard(){
+  const rows = (P.extra || []).map(x => `<tr><td><input type="text" data-xedit="${x.id}|name" value="${esc(x.name)}" maxlength="40" aria-label="업무 이름"></td>
+    <td>${esc(P.deptOf['X:' + x.id] || x.dept)}</td>
+    <td><select data-xedit="${x.id}|major" aria-label="구분"><option value="" ${x.major ? '' : 'selected'}>기타</option><option value="1" ${x.major ? 'selected' : ''}>주요</option></select></td>
+    <td><input type="number" min="0" max="5" step="0.05" data-xedit="${x.id}|pts" value="${esc(x.pts ?? '')}" placeholder="없음" style="width:72px" aria-label="점수"></td>
+    <td><input type="text" data-xedit="${x.id}|text" value="${esc(x.text || '')}" maxlength="200" placeholder="업무 내용(선택)" aria-label="업무 내용" style="width:100%"></td>
+    <td><button type="button" class="btn danger sm" data-xdel="${x.id}">지우기</button></td></tr>`).join('');
+  return `<details class="card no-print no-view" ${P.extra.length ? 'open' : ''}><summary><b>➕ 새 업무 추가</b> <span class="muted small">설문에 없던 2027 새 업무를 넣어 배정합니다${P.extra.length ? ` · 지금 ${P.extra.length}개` : ''}</span></summary>
+    <div class="row small" style="margin-top:10px">
+      <input type="text" id="xName" maxlength="40" placeholder="업무 이름(필수)" aria-label="새 업무 이름" style="min-width:180px">
+      <select id="xDept" aria-label="부서">${DEPTS.map(d => `<option>${d}</option>`).join('')}</select>
+      <select id="xMajor" aria-label="구분"><option value="">기타 업무</option><option value="1">주요 업무</option></select>
+      <input type="number" id="xPts" min="0" max="5" step="0.05" placeholder="점수(선택)" aria-label="점수" style="width:100px">
+      <input type="text" id="xText" maxlength="200" placeholder="업무 내용(선택)" aria-label="업무 내용" style="flex:1;min-width:180px">
+      <button type="button" class="btn primary sm" data-act="add-extra">추가</button></div>
+    <p class="muted small" style="margin:6px 0 0">새 업무는 설문을 받지 않아 곤란도가 없습니다. 점수를 비우면 부장 업무처럼 <b>점수 없음</b>(부담 합계에 0)으로, 넣으면 그 값으로 계산합니다. 참고: 주요 업무 점수는 대체로 1~5, 기타 업무는 0.6~3(종합 곤란도 × 0.60). 추가한 업무는 처음에 고른 부서의 미배정 칸에 생기고, 다른 업무처럼 배정·핀·의견·부서 이동을 할 수 있습니다.</p>
+    ${rows ? `<div class="tbl-wrap" style="margin-top:8px"><table><thead><tr><th>업무 이름</th><th>부서</th><th>구분</th><th>점수</th><th>업무 내용</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}</details>`;
 }
 const staffName = t => t.name || (t.head ? DEPTS[dIdx(t.dept)].replace(/부$/, '') + '부장' : `${DEPTS[dIdx(t.dept)].slice(0, 2)} 부원 ${P.staff.filter(x => x.dept === t.dept && !x.head).findIndex(x => x.id === t.id) + 1}`);
 /** 교사별 부담 = 배정 업무 점수 합(부장 고유 업무 포함) + 시수 보정 */
@@ -1563,7 +1587,7 @@ function itemChip(it){
   const lockIco = (pin ? '<span class="ico pinned" title="핀 고정(자동 배정·끌어 옮기기에서 움직이지 않음)">📌</span>' : '') + (it.toHead ? '<span class="ico" title="부장 고정">👑</span>' : it.fixed ? '<span class="ico" title="부서 고정">🔒</span>' : it.headDuty ? '<span class="tag major" title="2026 부장 업무(옮길 수 있음)" style="padding:0 5px">부장</span>' : '');
   return `<div class="it${pin ? ' is-pin' : ''}" draggable="${it.head || (pin && P.assign[it.key]) ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head || it.headDuty ? 'var(--accent)' : (it.uid && levelOf(it.uid)) ? levelOf(it.uid).bar : 'var(--line)'};${it.uid && levelOf(it.uid) ? '--cbg:' + levelOf(it.uid).bg : ''}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''}${pin ? ' · 📌 핀 고정' : ''}${note ? ' · 의견: ' + esc(note) : ''} · 누르면 메뉴">
     ${lockIco}<span class="nm">${esc(it.name)}${it.parent ? `<br><span class="small muted">${esc(it.parent)}</span>` : ''}</span>
-    ${it.mw >= 0.5 ? '<span class="tag major" title="주요 업무" style="padding:0 5px">주</span>' : ''}${it.hi ? '<span class="ico" title="4점 이상 응답 과반(고부담)">🔥</span>' : ''}${it.resp ? '<span class="ico" title="책임·민원 4~5점 과반(고책임)">📞</span>' : ''}${note ? '<span class="ico" title="의견 있음">💬</span>' : ''}<span class="pt">${it.pts == null ? '–' : fmt(it.pts, 1)}</span></div>`;
+    ${it.mw >= 0.5 ? '<span class="tag major" title="주요 업무" style="padding:0 5px">주</span>' : ''}${it.hi ? '<span class="ico" title="4점 이상 응답 과반(고부담)">🔥</span>' : ''}${it.resp ? '<span class="ico" title="책임·민원 4~5점 과반(고책임)">📞</span>' : ''}${note ? '<span class="ico" title="의견 있음">💬</span>' : ''}${it.extra ? '<span class="tag xnew" title="2027에 새로 추가한 업무(설문 없음)">새</span>' : ''}<span class="pt">${it.pts == null ? '–' : fmt(it.pts, 1)}</span></div>`;
 }
 function viewPlan(){
   const items = planItems();
@@ -1597,7 +1621,7 @@ function viewPlan(){
   }).join('');
 
   return `<div class="notice info small no-view">사람 칸에는 교사 이름 대신 <b>업무명</b>(예: 일과, 강사, 평가)을 적습니다. 입력 내용과 저장한 안은 이 브라우저에만 저장되고, <b>공유</b>를 누를 때만 지금 편성안이 서버에 올라갑니다.</div>
-    ${VIEW ? `<div class="notice info small">보기 전용 화면입니다. 업무를 누르면 설문 결과를 볼 수 있고, 💬가 붙은 업무는 마우스를 올리면 의견이 보입니다.</div>` : shareCard() + slotsCard()}
+    ${VIEW ? `<div class="notice info small">보기 전용 화면입니다. 업무를 누르면 설문 결과를 볼 수 있고, 💬가 붙은 업무는 마우스를 올리면 의견이 보입니다. <span class="tag xnew">새</span> = 2027에 새로 추가한 업무(설문 없음).</div>` : shareCard() + slotsCard() + extraCard()}
     <div class="plan-top">
       <div class="stat"><b style="color:${total === STAFF_TOTAL ? 'var(--ok)' : 'var(--err)'}">${total} / ${STAFF_TOTAL}명</b><span>부장 ${heads} + 부원 ${total - heads}</span></div>
       <div class="stat"><b>${assigned} / ${items.length}</b><span>배정한 업무(부장 고유 업무 포함)</span></div>
@@ -1631,7 +1655,7 @@ function overlapCard(L){
     <div class="lg"><span><i style="background:#fde7c6"></i>2개 겹침</span><span><i style="background:#fbd0cb"></i>3개 이상 겹침</span><span class="muted">· 업무명 옆 % = 그 시기를 고른 응답자 비율 · 시기는 곤란도 점수에 넣지 않습니다 · 실제 마감일은 학사일정으로 확인</span></div></div>`;
 }
 /* ---------- 편성안 3개 저장(이 브라우저에만) ---------- */
-const SLOT_KEYS = ['staff', 'assign', 'manual', 'deptOf', 'split', 'bonus', 'evalShare', 'evalMode', 'evalCommon', 'hoursCoef', 'pinned', 'note'];
+const SLOT_KEYS = ['staff', 'assign', 'manual', 'deptOf', 'split', 'bonus', 'evalShare', 'evalMode', 'evalCommon', 'hoursCoef', 'pinned', 'note', 'extra'];
 function slotSnapshot(){
   const items = planItems(), L = computeLoads(), st = loadStats(L);
   return {savedAt: new Date().toISOString(), data: JSON.parse(JSON.stringify(Object.fromEntries(SLOT_KEYS.map(k => [k, P[k]])))),
@@ -1718,7 +1742,7 @@ function itemMenu(){
     ${pinBox}${noteBox}
     ${canSplit ? `<hr><button type="button" data-splitu="${it.uid}">세부 업무 ${u.fragments.length}개로 쪼개기</button>` : ''}
     ${canJoin ? `<hr><button type="button" data-joinu="${it.uid}">다시 하나로 합치기</button>` : ''}
-    ${it.uid ? `<hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button>` : '<hr><div class="mh">2026 부장 업무 · 곤란도 미측정 · 점수 없음</div>'}`}
+    ${it.uid ? `<hr><button type="button" data-unit="${it.uid}">설문 결과 자세히 보기</button>` : it.extra ? `<hr><div class="mh">➕ 새로 추가한 업무 · 설문 없음 · ${it.pts == null ? '점수 없음' : '점수 ' + fmt(it.pts, 2) + '(직접 입력)'}</div><button type="button" data-xdel="${it.xid}">이 업무 지우기</button>` : '<hr><div class="mh">2026 부장 업무 · 곤란도 미측정 · 점수 없음</div>'}`}
     ${it.head ? `<hr><label class="mh" for="noteIn">💬 의견</label><textarea id="noteIn" class="note-in" rows="3" maxlength="300" data-note="${esc(it.key)}">${esc(P.note[it.key] || '')}</textarea>` : ''}</div>`;
 }
 
@@ -1803,6 +1827,13 @@ function demoResults(){
 /* =========================================================
    동작
    ========================================================= */
+function delExtra(id){
+  const x = (P.extra || []).find(e => e.id === id); if (!x) return;
+  if (!confirm(`새 업무 '${x.name}'을(를) 지울까요? 배정·핀·의견도 함께 지워집니다.`)) return;
+  const k = 'X:' + id; P.extra = P.extra.filter(e => e.id !== id);
+  [P.assign, P.manual, P.pinned, P.note, P.deptOf].forEach(o => { delete o[k]; });
+  menu = null; PLANS = null; savePlan(); render();
+}
 function setAssign(key, tid, manual = true){
   if (tid) P.assign[key] = tid; else delete P.assign[key];
   if (manual) P.manual[key] = true; else delete P.manual[key];
@@ -1858,6 +1889,7 @@ document.addEventListener('click', e => {
   if (chip){ const r = chip.getBoundingClientRect(); menu = {key: chip.dataset.item, x: Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 310), y: r.bottom + window.scrollY + 4}; return renderLayer(); }
   const to = tEl.closest('[data-to]'); if (to && menu){ const k = menu.key; menu = null; return moveItem(k, to.dataset.to ? to.dataset.to : 'pool|' + planItems().find(x => x.key === k).dept); }
   const mv = tEl.closest('[data-movedept]'); if (mv && menu){ const k = menu.key; menu = null; return moveItem(k, 'pool|' + mv.dataset.movedept); }
+  const xd = tEl.closest('[data-xdel]'); if (xd){ return delExtra(xd.dataset.xdel); }
   const pk = tEl.closest('[data-pinkey]'); if (pk){ const k = pk.dataset.pinkey; if (P.pinned[k]) delete P.pinned[k]; else P.pinned[k] = true; PLANS = null; savePlan(); render(); return renderLayer(); }
   const sp = tEl.closest('[data-splitu]'); if (sp){ const u = unitById(sp.dataset.splitu); delete P.assign['U:' + u.id]; delete P.manual['U:' + u.id]; P.split[u.id] = true; menu = null; PLANS = null; savePlan(); return render(); }
   const jn = tEl.closest('[data-joinu]'); if (jn){ const u = unitById(jn.dataset.joinu); u.fragments.forEach(f => { delete P.assign['F:' + f]; delete P.manual['F:' + f]; delete P.deptOf['F:' + f]; }); P.split[u.id] = false; menu = null; PLANS = null; savePlan(); return render(); }
@@ -1909,6 +1941,13 @@ document.addEventListener('click', e => {
     }
     case 'clear-assign': if (!confirm('모든 담당 배정을 지울까요?')) return; P.assign = {}; P.manual = {}; PLANS = null; savePlan(); return render();
     case 'csv': return csv();
+    case 'add-extra': {
+      const name = val('xName'); if (!name) { alert('새 업무 이름을 넣어 주세요.'); return document.getElementById('xName').focus(); }
+      const xpv = document.getElementById('xPts').value, pts = xpv === '' ? '' : Math.max(0, Math.min(5, +xpv || 0));
+      P.extra.push({id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: name.slice(0, 40), dept: document.getElementById('xDept').value,
+        major: document.getElementById('xMajor').value === '1', pts, text: val('xText').slice(0, 200)});
+      PLANS = null; savePlan(); return render();
+    }
     case 'unpin-all': if (!Object.keys(P.pinned).length) return; if (!confirm('꽂은 핀을 모두 뽑을까요? 배정은 그대로 두고, 자동 배정에서 다시 옮길 수 있게 됩니다.')) return; P.pinned = {}; PLANS = null; savePlan(); return render();
     case 'print': return window.print();
   }
@@ -1916,6 +1955,12 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target, d = el.dataset;
   if (VIEW && !('cmp' in d) && !('ui' in d)) return;
+  if (d.xedit){ const [id, f] = d.xedit.split('|'), x = P.extra.find(q => q.id === id); if (!x) return;
+    if (f === 'name') { const v = el.value.trim().slice(0, 40); if (v) x.name = v; }
+    else if (f === 'major') x.major = el.value === '1';
+    else if (f === 'pts') x.pts = el.value === '' ? '' : Math.max(0, Math.min(5, +el.value || 0));
+    else if (f === 'text') x.text = el.value.trim().slice(0, 200);
+    PLANS = null; savePlan(); return render(); }
   if ('shareauto' in d){ store.set(SHARE_AUTO_KEY, el.checked); if (el.checked) autoShare(); return; }
   if (d.calc){ S[d.calc] = el.value; saveCalc(); PLANS = null; return render(); }
   if (d.cm){ const [i, k] = d.cm.split('|'); const m = S.committee.members[+i]; if (m) m[k] = k === 'name' ? el.value.trim().slice(0, 20) : (el.value === '' ? '' : Math.max(0, Math.min(100, +el.value || 0))); saveCalc(); PLANS = null; return render(); }
