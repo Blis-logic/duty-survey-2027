@@ -1259,6 +1259,10 @@ svg text{font-family:inherit}
 .menu .note-in{width:100%;box-sizing:border-box;font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:5px;resize:vertical}
 .menu button.on{background:#fee2e2}
 .note-out{color:#475569;margin-top:2px}
+body.view .no-view{display:none!important}
+.view-tag{background:#0d9488;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700}
+.share-card{border-left:4px solid #0d9488}
+.err-t{color:var(--err)}
 .menu{position:absolute;z-index:60;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:6px;min-width:230px;max-width:300px}
 .menu .mh{font-size:12.5px;color:var(--muted);padding:4px 8px}
 .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 9px;border-radius:6px;cursor:pointer;font-size:14px}
@@ -1479,6 +1483,11 @@ tr.click[data-tip],.click [data-tip]{cursor:pointer}
 const D = window.TASK_DATA;
 const ENDPOINT = (D.survey || {}).endpoint || '';
 const inGas = !!(window.google && window.google.script && window.google.script.run);
+// 보기 전용 공유 화면: 서버가 ?page=view로 열 때 아래 표시를 true로 바꿔 보낸다(GitHub 페이지는 ?view=1)
+const VIEW_FLAG = /*VIEW_MODE*/false;
+const VIEW = VIEW_FLAG || /[?&]view=1(&|$)/.test(location.search);
+const VIEW_TABS = ['analysis', 'calc', 'plan', 'output'];
+const VIEW_ACTS = new Set(['close', 'cmp-clear', 'cmp-open', 'csv', 'print', 'export-analysis', 'view-refresh']);
 const DEPT26 = ['교무기획부', '교육과정부', '교육연구정보부'];          // 2026 부서(결과 분석용)
 const DEPTS = ['교무기획부', '교육과정부', '온라인공동교육과정부'];       // 2027 부서(편성용)
 const DCOL = ['var(--d1)', 'var(--d2)', 'var(--d3)'], DSOFT = ['var(--d1s)', 'var(--d2s)', 'var(--d3s)'];
@@ -1500,7 +1509,8 @@ const PLAN_KEY = 'duty-admin-plan-v2', RES_KEY = 'duty-admin-results-v1', TOKEN_
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const r2 = n => Math.round(n * 100) / 100;
 const fmt = (n, d = 2) => n == null || n === '' || isNaN(n) ? '-' : (+n).toFixed(d);
-const store = {
+// 보기 전용 화면은 이 브라우저의 관리자 작업 내용(편성안·설정·로그인)을 읽지도 쓰지도 않는다
+const store = VIEW ? {get(){ return null; }, set(){}, del(){}} : {
   get(k, s = localStorage){ try { return JSON.parse(s.getItem(k) || 'null'); } catch { return null; } },
   set(k, v, s = localStorage){ try { s.setItem(k, JSON.stringify(v)); } catch {} },
   del(k){ try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch {} }
@@ -1593,7 +1603,7 @@ if (P.peakThr == null) P.peakThr = 50;
 if (!Array.isArray(P.slots)) P.slots = [null, null, null];
 if (!P.pinned) P.pinned = {};   // 📌 핀: 가배정을 고정(자동 배정·끌어 옮기기에서 움직이지 않음)
 if (!P.note) P.note = {};       // 💬 업무별 의견
-const savePlan = () => store.set(PLAN_KEY, P);
+const savePlan = () => { store.set(PLAN_KEY, P); autoShare(); };
 
 /* =========================================================
    결과 해석 (분석 도구 안에서만 계산. 설문·응답 시트·서버 요약은 바꾸지 않음)
@@ -1618,7 +1628,7 @@ const S = Object.assign({}, CALC_DEFAULT, store.get(CALC_KEY) || {});
 if (!S.committee || !Array.isArray(S.committee.members)) S.committee = {members: [], date: ''};
 // 표준 가중치를 정하기 전에 저장된 설정은 표준 가중으로 바꾼다(위원 입력은 그대로)
 if (S.wv !== 2) { S.weightMode = 'standard'; S.wv = 2; store.set(CALC_KEY, S); }
-const saveCalc = () => { store.set(CALC_KEY, S); CACHE = null; };
+const saveCalc = () => { store.set(CALC_KEY, S); CACHE = null; autoShare(); };
 const avgOf = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const EPS = 1e-9;
@@ -1768,6 +1778,83 @@ function setAuth(a, remember){
   store.del(TOKEN_KEY); AUTH = a;
   if (a) store.set(TOKEN_KEY, a, remember ? localStorage : sessionStorage);
 }
+/* ---------- 보기 전용 실시간 공유 ---------- */
+const SHARE_AUTO_KEY = 'duty-admin-share-auto', SHARE_AT_KEY = 'duty-admin-share-at';
+const SHARE_P_KEYS = ['staff', 'assign', 'manual', 'deptOf', 'split', 'bonus', 'bonusPts', 'bonusCap', 'hoursCoef', 'evalShare', 'evalMode', 'evalCommon', 'pinned', 'note', 'peakThr'];
+let shareAt = store.get(SHARE_AT_KEY), shareMsg = '', shareTimer = null;
+let SHARED = null, viewSig = '', viewErr = '';   // 보기 화면: 받은 편성안 {at}
+const shareLink = () => ENDPOINT ? ENDPOINT + '?page=view' : '';
+/** 공유할 편성안: 저장한 안 3개·자동 배정 설정은 빼고, 위원 이름은 '위원 n'으로 바꾼다 */
+function shareSnapshot(){
+  const p = {}; SHARE_P_KEYS.forEach(k => { if (P[k] !== undefined) p[k] = P[k]; });
+  const s = JSON.parse(JSON.stringify(S));
+  if (s.committee && Array.isArray(s.committee.members)) s.committee.members = s.committee.members.map((m, i) => Object.assign({}, m, {name: `위원 ${i + 1}`}));
+  return {P: p, S: s};
+}
+async function sharePlan(quiet){
+  if (!(AUTH && AUTH.token)) { if (!quiet) alert('편성안을 공유하려면 먼저 결과 불러오기 탭에서 로그인하세요.'); return; }
+  shareMsg = '공유하는 중…'; if (!quiet) render();
+  try {
+    const o = await api({action:'publishPlan', token: AUTH.token, plan: JSON.stringify(shareSnapshot())});
+    if (!o.ok) throw new Error(o.error || '공유하지 못했습니다.');
+    shareAt = o.at; store.set(SHARE_AT_KEY, shareAt); shareMsg = '';
+  } catch (e) { shareMsg = e.message || '공유하지 못했습니다.'; }
+  if (tab === 'plan') render();
+}
+async function unsharePlan(){
+  if (!(AUTH && AUTH.token)) return alert('먼저 로그인하세요.');
+  if (!confirm('공유한 편성안을 내릴까요? 링크에서는 결과 분석만 보이게 됩니다.')) return;
+  try { const o = await api({action:'unpublishPlan', token: AUTH.token}); if (!o.ok) throw new Error(o.error); shareAt = null; store.del(SHARE_AT_KEY); shareMsg = ''; }
+  catch (e) { shareMsg = e.message || '내리지 못했습니다.'; }
+  render();
+}
+/** '바꿀 때마다 자동 공유'를 켠 경우, 마지막으로 바꾼 뒤 8초가 지나면 올린다 */
+function autoShare(){
+  if (VIEW || !shareAt || !store.get(SHARE_AUTO_KEY) || !(AUTH && AUTH.token)) return;
+  clearTimeout(shareTimer); shareTimer = setTimeout(() => sharePlan(true), 8000);
+}
+function shareCard(){
+  const link = shareLink(), on = !!store.get(SHARE_AUTO_KEY), logged = !!(AUTH && AUTH.token);
+  return `<div class="card no-print share-card"><div class="card-h"><h2>🔗 보기 전용 실시간 공유</h2><span class="muted small">링크를 받은 사람은 결과 분석·계산 기준·편성안·분장표를 볼 수만 있고 고칠 수 없습니다.</span></div>
+    ${link ? `<div class="row"><input type="text" readonly value="${esc(link)}" id="shareLink" aria-label="공유 링크" style="flex:1;min-width:260px"><button type="button" class="btn sm" data-act="copy-link">링크 복사</button><a class="btn sm" href="${esc(link)}" target="_blank" rel="noopener">새 창에서 보기</a></div>` : '<div class="notice warn small">설문 서버 주소가 없어 링크를 만들 수 없습니다.</div>'}
+    <div class="row" style="margin-top:8px">
+      <button type="button" class="btn primary sm" data-act="share-plan" ${logged ? '' : 'disabled'}>${shareAt ? '지금 편성안으로 공유 갱신' : '편성안 공유 시작'}</button>
+      ${shareAt ? '<button type="button" class="btn danger sm" data-act="unshare-plan">편성안 공유 중지</button>' : ''}
+      <label class="small"><input type="checkbox" data-shareauto ${on ? 'checked' : ''} ${shareAt ? '' : 'disabled'}> 바꿀 때마다 자동 공유(8초 뒤)</label>
+      <span class="small ${shareMsg && !/중…/.test(shareMsg) ? 'err-t' : 'muted'}">${esc(shareMsg || (shareAt ? '마지막 공유: ' + new Date(shareAt).toLocaleString('ko-KR') : '편성안은 아직 공유하지 않았습니다(결과 분석은 링크에서 항상 최신으로 보입니다).'))}</span></div>
+    ${logged ? '' : '<p class="small muted" style="margin:6px 0 0">편성안을 공유하려면 결과 불러오기 탭에서 로그인하세요.</p>'}
+    <p class="muted small" style="margin:6px 0 0">결과 분석은 응답이 들어오는 대로(1분마다) 바뀌고, 편성안은 공유한 시점의 것이 보입니다. 공유 화면에는 업무별 자유 의견(설문)과 저장한 안 1~3이 나오지 않고, 위원 이름은 '위원 1·2…'로 바뀝니다. 링크를 아는 사람은 누구나 볼 수 있으니 필요한 사람에게만 보내세요.</p></div>`;
+}
+/** 보기 화면: 결과와 공유 편성안을 받아 바뀐 것이 있을 때만 다시 그린다 */
+async function loadView(){
+  let changed = false;
+  try {
+    const [d, p] = await Promise.all([api({action:'viewData'}), api({action:'viewPlan'})]);
+    if (!d || !d.ok) throw new Error((d && d.error) || '결과를 불러오지 못했습니다.');
+    const sig = JSON.stringify([d.summary, d.vectors, d.periods, d.critRaw]);
+    if (sig !== viewSig) { viewSig = sig; R = d; CACHE = null; changed = true; } else R.generatedAt = d.generatedAt;
+    const at = p && p.ok && p.plan ? p.at : null;
+    if (at !== (SHARED && SHARED.at || null)) {
+      if (at) { Object.assign(P, p.plan.P || {}); Object.assign(S, p.plan.S || {}); SHARED = {at}; } else SHARED = null;
+      CACHE = null; changed = true;
+    }
+    if (viewErr) { viewErr = ''; changed = true; }
+  } catch (e) { viewErr = e.message || '불러오지 못했습니다.'; changed = true; }
+  if (changed) render(); else viewHeader();
+}
+function viewHeader(){
+  document.getElementById('src').innerHTML = `<span class="tag view-tag">보기 전용</span> ${R ? `결과 ${new Date(R.generatedAt).toLocaleString('ko-KR')} · 제출 ${R.summary.submissions}명` : '결과를 불러오는 중…'}${SHARED ? ` · 편성안 공유 ${new Date(SHARED.at).toLocaleString('ko-KR')}` : ''}`;
+  document.getElementById('who').innerHTML = `<span class="muted">1분마다 자동 갱신</span> <button type="button" class="btn sm" data-act="view-refresh">새로 고침</button>`;
+}
+/** 보기 화면에서 입력칸·수정 버튼을 잠그거나 없앤다(비교 체크·지표 선택은 그대로) */
+function lockView(root){
+  root.querySelectorAll('input, select, textarea').forEach(el => {
+    if (el.matches('[data-cmp], [data-ui]')) return;
+    if (el.type === 'text' || el.tagName === 'TEXTAREA') el.readOnly = true; else el.disabled = true;
+  });
+  root.querySelectorAll('[draggable]').forEach(el => el.setAttribute('draggable', 'false'));
+  root.querySelectorAll('button[data-act], [data-seat], [data-slot-save], [data-slot-load], [data-slot-del], [data-applyplan], [data-preview]').forEach(b => { if (!VIEW_ACTS.has(b.dataset.act)) b.remove(); });
+}
 async function checkStatus(){
   try { const o = await api({action:'adminStatus'}); hasAccount = !!o.hasAccount; if (!hasAccount) loginMode = 'setup'; }
   catch { hasAccount = null; }
@@ -1914,6 +2001,7 @@ function periodSvg(r){
    화면
    ========================================================= */
 function render(){
+  if (VIEW) return renderView();
   const loggedIn = !!(AUTH && AUTH.token);
   document.getElementById('src').textContent = R ? `결과: ${R.demo ? '예시 데이터' : R.file ? '파일' : '설문 서버'} · ${new Date(R.generatedAt).toLocaleString('ko-KR')} · 제출 ${R.summary.submissions}명` : '결과를 아직 불러오지 않았습니다';
   document.getElementById('who').innerHTML = loggedIn ? `${esc(AUTH.id)} 로그인 중 <button type="button" class="btn sm" data-act="refresh">결과 새로 고침</button> <button type="button" class="btn sm" data-act="logout">로그아웃</button>` : '';
@@ -1922,6 +2010,23 @@ function render(){
   const y = window.scrollY;
   const mainEl = document.getElementById('main');
   mainEl.innerHTML = v();
+  window.scrollTo(0, y);
+  if (slideDir){ mainEl.classList.remove('sl-l', 'sl-r'); void mainEl.offsetWidth; mainEl.classList.add(slideDir > 0 ? 'sl-r' : 'sl-l'); slideDir = 0; }
+  renderLayer();
+}
+function renderView(){
+  viewHeader();
+  if (!VIEW_TABS.includes(tab)) tab = 'analysis';
+  document.getElementById('tabs').innerHTML = TABS.filter(([k]) => VIEW_TABS.includes(k)).map(([k, l]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-tab="${k}" ${!R ? 'disabled' : ''}>${l}</button>`).join('');
+  const mainEl = document.getElementById('main'), y = window.scrollY;
+  if (viewErr && !R) mainEl.innerHTML = `<div class="notice err">${esc(viewErr)} 잠시 뒤 새로 고침을 눌러 주세요.</div>`;
+  else if (!R) mainEl.innerHTML = '<div class="card"><p class="muted">결과를 불러오는 중…</p></div>';
+  else if ((tab === 'plan' || tab === 'output') && !SHARED) mainEl.innerHTML = '<div class="card"><h2>공유된 편성안이 없습니다</h2><p class="muted">담당자가 편성안을 공유하면 이 탭에 나타납니다. 결과 분석·계산 기준 탭은 지금도 볼 수 있습니다.</p></div>';
+  else {
+    mainEl.innerHTML = (viewErr ? `<div class="notice warn small">최신 내용을 받지 못했습니다: ${esc(viewErr)} (마지막으로 받은 내용을 보여 줍니다)</div>` : '')
+      + ({analysis:viewAnalysis, calc:viewCalc, plan:viewPlan, output:viewOutput})[tab]();
+    lockView(mainEl);
+  }
   window.scrollTo(0, y);
   if (slideDir){ mainEl.classList.remove('sl-l', 'sl-r'); void mainEl.offsetWidth; mainEl.classList.add(slideDir > 0 ? 'sl-r' : 'sl-l'); slideDir = 0; }
   renderLayer();
@@ -2568,7 +2673,7 @@ function viewPlan(){
     const sum = ppl.reduce((a, t) => a + L[t.id].total, 0), mem = ppl.filter(t => !t.head).length;
     return `<div class="col pcol" style="--c:${DCOL[i]};--cs:${DSOFT[i]}"><div class="col-h"><h3>${d}</h3>
       <div class="sub">${ppl.length}명(부장 ${ppl.filter(t => t.head).length} + 부원 ${mem}) · 배정 점수 합 <b>${fmt(sum, 1)}</b> · 1인 평균(부장 포함) <b>${ppl.length ? fmt(sum / ppl.length, 1) : '-'}</b></div>
-      <div class="row no-print" style="margin-top:6px"><button type="button" class="btn sm" data-seat="${d}|-1" ${mem < 1 ? 'disabled' : ''}>부원 −</button><button type="button" class="btn sm" data-seat="${d}|1">부원 +</button></div></div>
+      <div class="row no-print no-view" style="margin-top:6px"><button type="button" class="btn sm" data-seat="${d}|-1" ${mem < 1 ? 'disabled' : ''}>부원 −</button><button type="button" class="btn sm" data-seat="${d}|1">부원 +</button></div></div>
       <div class="col-b">
         <div class="pool" data-drop="pool|${d}"><h4>미배정 ${pool.length}개 ${pool.length ? '· 사람 칸으로 끌어 놓거나 눌러서 배정' : ''}</h4><div class="items">${pool.map(itemChip).join('')}</div></div>
         ${ppl.map(t => { const l = L[t.id], dev = st.avg ? (l.total - st.avg) / st.avg : 0;
@@ -2582,8 +2687,8 @@ function viewPlan(){
       </div></div>`;
   }).join('');
 
-  return `<div class="notice info small">사람 칸에는 교사 이름 대신 <b>업무명</b>(예: 일과, 강사, 평가)을 적습니다. 입력 내용과 저장한 안은 이 브라우저에만 저장되고 서버로 보내지 않습니다.</div>
-    ${slotsCard()}
+  return `<div class="notice info small no-view">사람 칸에는 교사 이름 대신 <b>업무명</b>(예: 일과, 강사, 평가)을 적습니다. 입력 내용과 저장한 안은 이 브라우저에만 저장되고, <b>공유</b>를 누를 때만 지금 편성안이 서버에 올라갑니다.</div>
+    ${VIEW ? `<div class="notice info small">보기 전용 화면입니다. 업무를 누르면 설문 결과를 볼 수 있고, 💬가 붙은 업무는 마우스를 올리면 의견이 보입니다.</div>` : shareCard() + slotsCard()}
     <div class="plan-top">
       <div class="stat"><b style="color:${total === STAFF_TOTAL ? 'var(--ok)' : 'var(--err)'}">${total} / ${STAFF_TOTAL}명</b><span>부장 ${heads} + 부원 ${total - heads}</span></div>
       <div class="stat"><b>${assigned} / ${items.length}</b><span>배정한 업무(부장 고유 업무 포함)</span></div>
@@ -2594,7 +2699,7 @@ function viewPlan(){
     </div>
     ${total !== STAFF_TOTAL ? `<div class="notice err">전체 인원이 ${STAFF_TOTAL}명이 되도록 부서별 부원 수를 맞춰 주세요(지금 ${total}명).</div>` : ''}
     ${!sameSeat ? `<div class="notice info small">업무 점수에 비례한 <b>추천 부원 수</b>: ${DEPTS.map((d, i) => `${d} ${sug.seats[i]}명`).join(', ')} (지금 ${curSeats.join('·')}명). 업무를 부서 사이로 옮기지 않는 경우에 참고하세요. <button type="button" class="btn sm" data-act="apply-seats">추천 인원으로 바꾸기</button></div>` : ''}
-    <div class="card no-print"><div class="row"><h2 style="margin:0">자동 배정 제안</h2><span class="muted small">📌 핀을 꽂은 업무·🔒 부서 고정·👑 부장 고정은 그대로 두고, 핀이 없는 업무는 다른 부서까지 옮겨 가며 배치합니다.</span><span class="sp"></span>
+    <div class="card no-print no-view"><div class="row"><h2 style="margin:0">자동 배정 제안</h2><span class="muted small">📌 핀을 꽂은 업무·🔒 부서 고정·👑 부장 고정은 그대로 두고, 핀이 없는 업무는 다른 부서까지 옮겨 가며 배치합니다.</span><span class="sp"></span>
       <span class="small">📌 핀 <b>${Object.keys(P.pinned).filter(k => items.some(it => it.key === k)).length}</b>개</span>
       <button type="button" class="btn sm" data-act="unpin-all">핀 모두 뽑기</button>
       <button type="button" class="btn primary" data-act="plans">10가지 안 만들기</button>
@@ -2836,6 +2941,7 @@ document.addEventListener('click', e => {
   const add = tEl.closest('[data-cmpadd]'); if (add){ cmp.add(add.dataset.cmpadd); render(); return; }
   const un = tEl.closest('[data-unit]'); if (un){ menu = null; modal = {type:'unit', id: un.dataset.unit}; return renderLayer(); }
   const chip = tEl.closest('[data-item]');
+  if (chip && VIEW){ const it = planItems().find(x => x.key === chip.dataset.item); if (it && it.uid) { modal = {type:'unit', id: it.uid}; renderLayer(); } return; }
   if (chip){ const r = chip.getBoundingClientRect(); menu = {key: chip.dataset.item, x: Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - 310), y: r.bottom + window.scrollY + 4}; return renderLayer(); }
   const to = tEl.closest('[data-to]'); if (to && menu){ const k = menu.key; menu = null; return moveItem(k, to.dataset.to ? to.dataset.to : 'pool|' + planItems().find(x => x.key === k).dept); }
   const mv = tEl.closest('[data-movedept]'); if (mv && menu){ const k = menu.key; menu = null; return moveItem(k, 'pool|' + mv.dataset.movedept); }
@@ -2854,7 +2960,12 @@ document.addEventListener('click', e => {
   const sd = tEl.closest('[data-slot-del]'); if (sd){ const i = +sd.dataset.slotDel; if (!confirm('저장한 이 안을 지울까요?')) return; P.slots[i] = null; if (P.curSlot === i) P.curSlot = null; savePlan(); return render(); }
   const pv = tEl.closest('[data-preview]'); if (pv){ planPreview = planPreview === +pv.dataset.preview ? null : +pv.dataset.preview; return render(); }
   const a = tEl.closest('[data-act]'); if (!a) return;
+  if (VIEW && !VIEW_ACTS.has(a.dataset.act)) return;
   switch (a.dataset.act){
+    case 'view-refresh': return loadView();
+    case 'share-plan': return sharePlan(false);
+    case 'unshare-plan': return unsharePlan();
+    case 'copy-link': { const el = document.getElementById('shareLink'); el.select(); try { navigator.clipboard.writeText(el.value).then(() => { a.textContent = '복사됨 ✓'; }, () => document.execCommand('copy')); } catch { document.execCommand('copy'); } a.textContent = '복사됨 ✓'; return; }
     case 'close': modal = null; return renderLayer();
     case 'login': return doLogin();
     case 'setup': return doSetup();
@@ -2891,6 +3002,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target, d = el.dataset;
+  if (VIEW && !('cmp' in d) && !('ui' in d)) return;
+  if ('shareauto' in d){ store.set(SHARE_AUTO_KEY, el.checked); if (el.checked) autoShare(); return; }
   if (d.calc){ S[d.calc] = el.value; saveCalc(); PLANS = null; return render(); }
   if (d.cm){ const [i, k] = d.cm.split('|'); const m = S.committee.members[+i]; if (m) m[k] = k === 'name' ? el.value.trim().slice(0, 20) : (el.value === '' ? '' : Math.max(0, Math.min(100, +el.value || 0))); saveCalc(); PLANS = null; return render(); }
   if (d.cmd){ S.committee[d.cmd] = el.value.trim().slice(0, 20); saveCalc(); return render(); }
@@ -2940,7 +3053,7 @@ document.addEventListener('mousemove', e => { if (tipEl.style.display !== 'block
 document.addEventListener('scroll', () => { tipEl.style.display = 'none'; }, true);
 // 끌어 놓기
 let dragKey = null;
-document.addEventListener('dragstart', e => { const c = e.target.closest && e.target.closest('[data-item]'); if (!c) return; dragKey = c.dataset.item; c.classList.add('drag'); menu = null; renderLayer(); try { e.dataTransfer.setData('text/plain', dragKey); e.dataTransfer.effectAllowed = 'move'; } catch {} });
+document.addEventListener('dragstart', e => { if (VIEW) return; const c = e.target.closest && e.target.closest('[data-item]'); if (!c) return; dragKey = c.dataset.item; c.classList.add('drag'); menu = null; renderLayer(); try { e.dataTransfer.setData('text/plain', dragKey); e.dataTransfer.effectAllowed = 'move'; } catch {} });
 document.addEventListener('dragend', () => { dragKey = null; document.querySelectorAll('.over,.drag').forEach(x => x.classList.remove('over', 'drag')); });
 document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('[data-drop]'); if (!z || !dragKey) return; e.preventDefault(); document.querySelectorAll('.over').forEach(x => x !== z && x.classList.remove('over')); z.classList.add('over'); });
 document.addEventListener('drop', e => { const z = e.target.closest && e.target.closest('[data-drop]'); if (!z || !dragKey) return; e.preventDefault(); const k = dragKey; dragKey = null; moveItem(k, z.dataset.drop); });
@@ -2950,8 +3063,14 @@ document.addEventListener('input', e => {
   if (e.target.dataset.note){ const v = e.target.value.trim().slice(0, 300); if (v) P.note[e.target.dataset.note] = v; else delete P.note[e.target.dataset.note]; savePlan(); }
 });
 
-render();
-if (AUTH && AUTH.token) loadResults(true); else checkStatus();
+if (VIEW){
+  document.body.classList.add('view'); document.title = '2027 업무분장 결과 공유(보기 전용)'; tab = 'analysis';
+  render(); loadView(); setInterval(loadView, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) loadView(); });
+} else {
+  render();
+  if (AUTH && AUTH.token) loadResults(true); else checkStatus();
+}
 </script>
 </body>
 </html>

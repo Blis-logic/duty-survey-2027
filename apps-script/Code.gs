@@ -142,7 +142,15 @@ function adminKey_() {
  */
 function doGet(e) {
   if (e && e.parameter && e.parameter.ping) return json_({ ok: true, message: '업무 곤란도 조사 응답을 받고 있습니다.' });
-  var admin = e && e.parameter && e.parameter.page === 'admin';
+  var page = e && e.parameter && e.parameter.page;
+  if (page === 'view') {
+    // 읽기 전용 공유 화면: 분석 도구 화면을 '보기 전용'으로 연다(로그인 없음, 수정 기능 없음)
+    var html = HtmlService.createHtmlOutputFromFile('Admin').getContent().replace('/*VIEW_MODE*/false', 'true');
+    return HtmlService.createHtmlOutput(html)
+      .setTitle('2027 업무분장 결과 공유(보기 전용)')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
+  var admin = page === 'admin';
   return HtmlService.createHtmlOutputFromFile(admin ? 'Admin' : 'Survey')
     .setTitle(admin ? '업무분장 분석·편성 도구' : '2027학년도 업무분장 편성을 위한 업무 곤란도 조사')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -169,6 +177,13 @@ function surveyApi(text) {
 
 /** 모든 요청의 공통 처리. 항상 {ok: …} 객체를 돌려준다. */
 function handle_(text) {
+  // 보기 전용 공유 요청은 시트를 읽기만 하므로 잠금 없이 바로 처리(여러 사람이 동시에 봐도 설문 저장을 막지 않음)
+  var pv = null;
+  try { pv = JSON.parse(text); } catch (ignore) {}
+  if (pv && (pv.action === 'viewData' || pv.action === 'viewPlan')) {
+    try { return pv.action === 'viewData' ? viewData_() : viewPlan_(); }
+    catch (err) { return { ok: false, error: String(err && err.message || err) }; }
+  }
   var lock = LockService.getScriptLock();
   try {
     lock.waitLock(20000);
@@ -179,6 +194,10 @@ function handle_(text) {
     if (action === 'adminSetup') return adminSetup_(p);
     if (action === 'adminLogin') return adminLogin_(p);
     if (action === 'adminLogout') { dropSession_(String(p.token || '')); return { ok: true }; }
+    if (action === 'publishPlan' || action === 'unpublishPlan') {
+      adminAuth_(p);
+      return action === 'publishPlan' ? publishPlan_(p.plan) : unpublishPlan_();
+    }
     if (action === 'admin' || action === 'resetPin') {
       adminAuth_(p);
       if (action === 'admin') return adminData_(ss);
@@ -359,6 +378,55 @@ function adminData_(ss) {
     criteria: r.crits, raw: r.rawScores, critRaw: r.critRaw, vectors: responseVectors_(ss), periods: r.periodCounts, comments: comments,
     people: { status: status, byDate: byDate }
   };
+}
+
+/* =========================================================
+ * 보기 전용 공유(2026-12-02)
+ *   viewData   : 로그인 없이 결과 분석용 요약(adminData_와 같되 자유 의견은 빼고, 30초 캐시). 시트를 읽기만 한다.
+ *   viewPlan   : 관리자가 공유한 2027 편성안(스크립트 속성에 나눠 저장한 것)을 돌려준다.
+ *   publishPlan / unpublishPlan : 관리자 로그인 필요. 응답 시트는 건드리지 않고 스크립트 속성만 쓴다.
+ * ========================================================= */
+/* global CacheService */
+var SHARE = { meta: 'SHARE_PLAN_META', chunk: 'SHARE_PLAN_', size: 2500, maxBytes: 300000 };
+
+function viewData_() {
+  var cache = null, hit = null;
+  try { cache = CacheService.getScriptCache(); hit = cache.get('VIEW_DATA'); } catch (ignore) {}
+  if (hit) return JSON.parse(hit);
+  var d = adminData_(SpreadsheetApp.getActiveSpreadsheet());
+  d.comments = [];   // 자유 의견은 문장으로 사람을 짐작할 수 있어 공유 화면에서는 빼기
+  d.view = true;
+  var s = JSON.stringify(d);
+  if (cache && s.length < 90000) { try { cache.put('VIEW_DATA', s, 30); } catch (ignore) {} }
+  return d;
+}
+
+function viewPlan_() {
+  var props = PropertiesService.getScriptProperties(), meta = props.getProperty(SHARE.meta);
+  if (!meta) return { ok: true, plan: null };
+  var m = JSON.parse(meta), s = '';
+  for (var i = 0; i < m.n; i++) s += props.getProperty(SHARE.chunk + i) || '';
+  return { ok: true, plan: JSON.parse(s), at: m.at };
+}
+
+function publishPlan_(plan) {
+  var s = typeof plan === 'string' ? plan : JSON.stringify(plan || null);
+  JSON.parse(s);   // 형식 확인
+  if (Utilities.newBlob(s).getBytes().length > SHARE.maxBytes) throw new Error('공유할 편성안이 너무 큽니다.');
+  var props = PropertiesService.getScriptProperties(), old = props.getProperty(SHARE.meta), add = {}, n = 0;
+  for (var i = 0; i < s.length; i += SHARE.size) add[SHARE.chunk + (n++)] = s.slice(i, i + SHARE.size);
+  var at = new Date().toISOString();
+  add[SHARE.meta] = JSON.stringify({ n: n, at: at });
+  props.setProperties(add);
+  if (old) { for (var j = n; j < JSON.parse(old).n; j++) props.deleteProperty(SHARE.chunk + j); }
+  return { ok: true, at: at };
+}
+
+function unpublishPlan_() {
+  var props = PropertiesService.getScriptProperties(), old = props.getProperty(SHARE.meta);
+  if (old) { for (var j = 0; j < JSON.parse(old).n; j++) props.deleteProperty(SHARE.chunk + j); }
+  props.deleteProperty(SHARE.meta);
+  return { ok: true };
 }
 
 /**
