@@ -1492,7 +1492,7 @@ const DEPT26 = ['교무기획부', '교육과정부', '교육연구정보부']; 
 const DEPTS = ['교무기획부', '교육과정부', '온라인공동교육과정부'];       // 2027 부서(편성용)
 const DCOL = ['var(--d1)', 'var(--d2)', 'var(--d3)'], DSOFT = ['var(--d1s)', 'var(--d2s)', 'var(--d3s)'];
 const STAFF_TOTAL = 11;
-// 2027 업무의 기본 부서(2026 분류 기준). 고정 배치(FIXED)가 아닌 것은 편성 화면에서 옮길 수 있다
+// 2027 업무의 기본 부서(2026 분류 기준). FIXED는 처음에 그 부서로 두고 📌 핀을 꽂아 두는 업무(핀을 뽑으면 다른 부서로 옮길 수 있음, 2026-12-02 결정)
 const DEFAULT_DEPT = {A1:'교무기획부', A2:'교무기획부', A3:'교무기획부', B1:'교육과정부', B2:'온라인공동교육과정부', B3:'온라인공동교육과정부', C0:'교육과정부', C1:'교육과정부', C2:'교무기획부'};
 // 반드시 이 부서에 두는 업무(협의 결정). 키는 data/tasks.js의 업무 단위 ID
 const FIXED = {U24:'온라인공동교육과정부', U29:'온라인공동교육과정부', U07:'교무기획부', U02:'교무기획부', U12:'교무기획부', U19:'교육과정부', U20:'교육과정부'};
@@ -1602,6 +1602,11 @@ if (!P.custom) P.custom = {w: {person:3, dept:3, major:2, high:1, bundle:1, stay
 if (P.peakThr == null) P.peakThr = 50;
 if (!Array.isArray(P.slots)) P.slots = [null, null, null];
 if (!P.pinned) P.pinned = {};   // 📌 핀: 가배정을 고정(자동 배정·끌어 옮기기에서 움직이지 않음)
+// 예전 🔒 부서 고정 업무(FIXED·평가 두 영역)는 잠금을 풀고 처음 한 번 핀으로 꽂아 둔다
+if (!P.pinInit){
+  Object.keys(FIXED).filter(id => !FIXED_HEAD[id]).forEach(id => { P.pinned['U:' + id] = true; ((D.units.find(u => u.id === id) || {}).fragments || []).forEach(fr => { P.pinned['F:' + fr] = true; }); });
+  P.pinned['E:cur'] = true; P.pinned['E:onl'] = true; P.pinInit = 1;
+}
 if (!P.note) P.note = {};       // 💬 업무별 의견
 const savePlan = () => { store.set(PLAN_KEY, P); autoShare(); };
 
@@ -2453,7 +2458,7 @@ function bonusOf(uid){
 /** 배정 점수 = 곤란도 점수(주요: 세 요소 가중 합, 기타: 종합 곤란도 × 업무량 가중치) + 가산점 */
 const unitPoints = uid => { const r = resultOf(uid); if (!r || r.score == null) return null;
   return r.score + bonusOf(uid); };
-function unitDept(u){ return FIXED[u.id] || P.deptOf['U:' + u.id] || DEFAULT_DEPT[u.group] || DEPTS[0]; }
+function unitDept(u){ return FIXED_HEAD[u.id] || P.deptOf['U:' + u.id] || FIXED[u.id] || DEFAULT_DEPT[u.group] || DEPTS[0]; }
 const headOf = d => P.staff.find(t => t.dept === d && t.head);
 /*
  * 부장 업무(2026 업무분장표, 2026.2.6.): 곤란도를 측정하지 않았으므로 점수를 배정하지 않는다(사용자 결정 2026-12-02).
@@ -2497,11 +2502,11 @@ function planItems(){
     const rr = resultOf(u.id), pts = unitPoints(u.id), tier = tierOfUnit(u.id), mw = u.major ? 1 : 0, hi = (rr?.top ?? 0) >= 0.5, resp = (rr?.items?.c3?.top ?? 0) >= 0.5;
     if (u.id === EVAL_UNIT){
       const s = Math.max(0, Math.min(100, +P.evalShare || 0)) / 100;
-      out.push({key:'E:cur', uid:u.id, name:'평가 (교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * evalPart(s), dept:'교육과정부', fixed:true, tier, hi, resp, mw: mw / 2});
-      out.push({key:'E:onl', uid:u.id, name:'평가 (온라인공동교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * evalPart(1 - s), dept:'온라인공동교육과정부', fixed:true, tier, hi, resp, mw: mw / 2});
+      out.push({key:'E:cur', uid:u.id, name:'평가 (교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * evalPart(s), dept: P.deptOf['E:cur'] || '교육과정부', home:'교육과정부', fixed:false, tier, hi, resp, mw: mw / 2});
+      out.push({key:'E:onl', uid:u.id, name:'평가 (온라인공동교육과정 영역)', frags:u.fragments, pts: pts == null ? null : pts * evalPart(1 - s), dept: P.deptOf['E:onl'] || '온라인공동교육과정부', home:'온라인공동교육과정부', fixed:false, tier, hi, resp, mw: mw / 2});
       return;
     }
-    const dept = unitDept(u), fixed = !!FIXED[u.id], toHead = !!FIXED_HEAD[u.id], home = FIXED[u.id] || DEFAULT_DEPT[u.group] || DEPTS[0];
+    const dept = unitDept(u), fixed = !!FIXED_HEAD[u.id], toHead = !!FIXED_HEAD[u.id], home = FIXED[u.id] || DEFAULT_DEPT[u.group] || DEPTS[0];
     if (P.split[u.id] && u.fragments.length > 1) u.fragments.forEach(f => out.push({key:'F:' + f, uid:u.id, fid:f, name: frag(f)?.name || f, parent:u.name, frags:[f], pts: pts == null ? null : pts / u.fragments.length, dept: fixed ? dept : (P.deptOf['F:' + f] || dept), home, fixed, toHead, tier, hi, resp, mw: mw / u.fragments.length}));
     else out.push({key:'U:' + u.id, uid:u.id, name:u.name, frags:u.fragments, pts, dept, home, fixed, toHead, tier, hi, resp, mw});
   });
@@ -2652,7 +2657,7 @@ function suggestSeats(items){
 function itemChip(it){
   const pin = !!P.pinned[it.key], note = P.note[it.key] || '';
   const lockIco = (pin ? '<span class="ico pinned" title="핀 고정(자동 배정·끌어 옮기기에서 움직이지 않음)">📌</span>' : '') + (it.toHead ? '<span class="ico" title="부장 고정">👑</span>' : it.fixed ? '<span class="ico" title="부서 고정">🔒</span>' : it.headDuty ? '<span class="tag major" title="2026 부장 업무(옮길 수 있음)" style="padding:0 5px">부장</span>' : '');
-  return `<div class="it${pin ? ' is-pin' : ''}" draggable="${it.head || pin ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head || it.headDuty ? 'var(--accent)' : (it.uid && levelOf(it.uid)) ? levelOf(it.uid).bar : 'var(--line)'};${it.uid && levelOf(it.uid) ? '--cbg:' + levelOf(it.uid).bg : ''}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''}${pin ? ' · 📌 핀 고정' : ''}${note ? ' · 의견: ' + esc(note) : ''} · 누르면 메뉴">
+  return `<div class="it${pin ? ' is-pin' : ''}" draggable="${it.head || (pin && P.assign[it.key]) ? 'false' : 'true'}" data-item="${esc(it.key)}" style="--tc:${it.head || it.headDuty ? 'var(--accent)' : (it.uid && levelOf(it.uid)) ? levelOf(it.uid).bar : 'var(--line)'};${it.uid && levelOf(it.uid) ? '--cbg:' + levelOf(it.uid).bg : ''}" title="${esc((it.parent ? it.parent + ' 중 ' : '') + it.name)}${it.toHead ? ' · 부장 고정' : it.fixed ? ' · 부서 고정' : ''}${pin ? ' · 📌 핀 고정' : ''}${note ? ' · 의견: ' + esc(note) : ''} · 누르면 메뉴">
     ${lockIco}<span class="nm">${esc(it.name)}${it.parent ? `<br><span class="small muted">${esc(it.parent)}</span>` : ''}</span>
     ${it.mw >= 0.5 ? '<span class="tag major" title="주요 업무" style="padding:0 5px">주</span>' : ''}${it.hi ? '<span class="ico" title="4점 이상 응답 과반(고부담)">🔥</span>' : ''}${it.resp ? '<span class="ico" title="책임·민원 4~5점 과반(고책임)">📞</span>' : ''}${note ? '<span class="ico" title="의견 있음">💬</span>' : ''}<span class="pt">${it.pts == null ? '–' : fmt(it.pts, 1)}</span></div>`;
 }
@@ -2699,7 +2704,7 @@ function viewPlan(){
     </div>
     ${total !== STAFF_TOTAL ? `<div class="notice err">전체 인원이 ${STAFF_TOTAL}명이 되도록 부서별 부원 수를 맞춰 주세요(지금 ${total}명).</div>` : ''}
     ${!sameSeat ? `<div class="notice info small">업무 점수에 비례한 <b>추천 부원 수</b>: ${DEPTS.map((d, i) => `${d} ${sug.seats[i]}명`).join(', ')} (지금 ${curSeats.join('·')}명). 업무를 부서 사이로 옮기지 않는 경우에 참고하세요. <button type="button" class="btn sm" data-act="apply-seats">추천 인원으로 바꾸기</button></div>` : ''}
-    <div class="card no-print no-view"><div class="row"><h2 style="margin:0">자동 배정 제안</h2><span class="muted small">📌 핀을 꽂은 업무·🔒 부서 고정·👑 부장 고정은 그대로 두고, 핀이 없는 업무는 다른 부서까지 옮겨 가며 배치합니다.</span><span class="sp"></span>
+    <div class="card no-print no-view"><div class="row"><h2 style="margin:0">자동 배정 제안</h2><span class="muted small">📌 핀을 꽂은 업무·👑 부장 고정은 그대로 두고, 핀이 없는 업무는 다른 부서까지 옮겨 가며 배치합니다.</span><span class="sp"></span>
       <span class="small">📌 핀 <b>${Object.keys(P.pinned).filter(k => items.some(it => it.key === k)).length}</b>개</span>
       <button type="button" class="btn sm" data-act="unpin-all">핀 모두 뽑기</button>
       <button type="button" class="btn primary" data-act="plans">10가지 안 만들기</button>
@@ -2709,7 +2714,7 @@ function viewPlan(){
     <div class="legend-row"><b class="small">업무 칩 색</b>${levelLegend()}<span class="lg"><span><i style="background:var(--accent)"></i>부장 업무</span></span></div>
     <div class="cols">${cols}</div>
     ${overlapCard(L)}
-    <p class="muted small">📌 = 핀 고정(가배정을 확정: 자동 배정과 끌어 옮기기에서 움직이지 않음, 업무 메뉴에서 꽂기·뽑기). 💬 = 의견 있음. 👑 = 부장 고정(각 부장 고유 업무, 온라인공동교육과정부장 ← 공동교육과정Ⅰ). 🔒 = 부서 고정(공동교육과정Ⅱ → 온라인공동교육과정부, 강사·생기부·일과 → 교무기획부, 홍보·설명회·대학 연계 → 교육과정부, 평가는 두 영역으로 나눠 고정). '주' = 주요 업무. 막대 색: 초록 평균 ±10%, 빨강 많음, 주황 적음. 업무를 누르면 담당 변경·부서 이동·핀·의견·쪼개기 메뉴가 나옵니다.</p>
+    <p class="muted small">📌 = 핀 고정(가배정을 확정: 자동 배정과 끌어 옮기기에서 움직이지 않음, 업무 메뉴에서 꽂기·뽑기). 💬 = 의견 있음. 👑 = 부장 고정(각 부장 고유 업무, 온라인공동교육과정부장 ← 공동교육과정Ⅰ). 처음에는 공동교육과정Ⅱ → 온라인공동교육과정부, 강사·생기부·일과 → 교무기획부, 홍보·설명회·대학 연계 → 교육과정부, 평가 두 영역에 📌 핀이 꽂혀 있습니다(담당이 없는 핀 업무는 그 부서 사람에게만 배정, 핀을 뽑으면 다른 부서로도 옮길 수 있음). '주' = 주요 업무. 막대 색: 초록 평균 ±10%, 빨강 많음, 주황 적음. 업무를 누르면 담당 변경·부서 이동·핀·의견·쪼개기 메뉴가 나옵니다.</p>
     ${settingsCard()}`;
 }
 /** 교사별 마감 중첩표: 행 = 담당 교사, 열 = 8개 시기, 칸 = 그 시기에 응답자 기준 비율 이상이 바쁘다고 고른 업무 */
@@ -2803,9 +2808,9 @@ function itemMenu(){
   return `<div class="menu" style="left:${menu.x}px;top:${menu.y}px" role="menu">
     <div class="mh"><b>${esc(it.name)}</b> · ${it.pts == null ? '점수 없음' : fmt(it.pts, 2) + '점'}</div>
     ${it.head ? `<div class="mh">${esc(it.text || '')}</div><div class="mh">👑 부장 고정 · 점수는 '점수·부장 업무' 설정에서 바꿉니다</div>` : `<div class="mh">담당 정하기</div>
-    ${pin ? '<div class="mh">📌 핀 고정 중: 담당·부서를 바꾸려면 먼저 핀을 뽑으세요</div>' : `${ppl.map(t => `<button type="button" data-to="${t.id}">${P.assign[it.key] === t.id ? '✓ ' : ''}${esc(staffName(t))}${t.head ? ' (부장)' : ''}</button>`).join('')}
+    ${pin && P.assign[it.key] ? '<div class="mh">📌 핀 고정 중: 담당·부서를 바꾸려면 먼저 핀을 뽑으세요</div>' : pin ? `<div class="mh">📌 ${esc(it.dept)}에 핀 고정: 이 부서 사람에게만 배정할 수 있습니다</div>${ppl.map(t => `<button type="button" data-to="${t.id}">${esc(staffName(t))}${t.head ? ' (부장)' : ''}</button>`).join('')}` : `${ppl.map(t => `<button type="button" data-to="${t.id}">${P.assign[it.key] === t.id ? '✓ ' : ''}${esc(staffName(t))}${t.head ? ' (부장)' : ''}</button>`).join('')}
     ${it.toHead ? '' : '<button type="button" data-to="">미배정으로</button>'}
-    ${!it.fixed ? `<hr><div class="mh">다른 부서로 옮기기</div>${DEPTS.filter(d => d !== it.dept).map(d => `<button type="button" data-movedept="${d}">→ ${d}</button>`).join('')}` : `<hr><div class="mh">${it.toHead ? '👑 부장 고정 업무' : '🔒 부서 고정 업무'}</div>`}`}
+    ${!it.fixed ? `<hr><div class="mh">다른 부서로 옮기기</div>${DEPTS.filter(d => d !== it.dept).map(d => `<button type="button" data-movedept="${d}">→ ${d}</button>`).join('')}` : `<hr><div class="mh">👑 부장 고정 업무</div>`}`}
     ${pinBox}${noteBox}
     ${canSplit ? `<hr><button type="button" data-splitu="${it.uid}">세부 업무 ${u.fragments.length}개로 쪼개기</button>` : ''}
     ${canJoin ? `<hr><button type="button" data-joinu="${it.uid}">다시 하나로 합치기</button>` : ''}
@@ -2900,7 +2905,11 @@ function setAssign(key, tid, manual = true){
 }
 function moveItem(key, target){
   const it = planItems().find(x => x.key === key); if (!it) return;
-  if (P.pinned[key]) { alert(`'${it.name}'에는 📌 핀이 꽂혀 있습니다. 옮기려면 업무를 눌러 핀을 먼저 뽑으세요.`); return; }
+  if (P.pinned[key]){
+    const t = P.staff.find(x => x.id === target);
+    // 담당 없이 부서에만 꽂은 핀: 그 부서 사람에게 배정하는 것만 허용
+    if (P.assign[key] || !t || t.dept !== it.dept) { alert(P.assign[key] ? `'${it.name}'에는 📌 핀이 꽂혀 있습니다. 옮기려면 업무를 눌러 핀을 먼저 뽑으세요.` : `'${it.name}'은(는) 📌 핀으로 ${it.dept}에 고정돼 있어 이 부서 사람에게만 배정할 수 있습니다. 다른 부서로 옮기려면 핀을 먼저 뽑으세요.`); return; }
+  }
   if (it.toHead){ const h = headOf(it.dept); if (!h || target !== h.id) { alert(`'${it.name}'은(는) ${it.dept} 부장에게 고정된 업무입니다.`); return; } }
   if (target.startsWith('pool|')) { const d = target.slice(5); if (d !== it.dept && !changeDept(it, d)) return; setAssign(key, ''); }
   else {
