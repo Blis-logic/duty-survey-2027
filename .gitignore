@@ -17,3 +17,6 @@ apps-script/내부정보.md
 .claude/
 Thumbs.db
 desktop.ini
+
+# 결과가 들어간 독립 편집 파일(tools/build-standalone.js 출력)은 올리지 않는다
+*편집기*.html

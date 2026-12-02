@@ -1260,6 +1260,11 @@ svg text{font-family:inherit}
 .menu button.on{background:#fee2e2}
 .note-out{color:#475569;margin-top:2px}
 body.view .no-view{display:none!important}
+body.solo .share-card{display:none!important}
+#soloFab{position:fixed;right:18px;bottom:18px;z-index:70;display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 10px 8px 14px;box-shadow:0 8px 24px rgba(15,23,42,.18)}
+#soloFab .btn{font-size:15px;padding:8px 16px}
+body.solo main{padding-bottom:80px}
+@media print{#soloFab{display:none}}
 .view-tag{background:#0d9488;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700}
 .share-card{border-left:4px solid #0d9488}
 .err-t{color:var(--err)}
@@ -1489,6 +1494,14 @@ const VIEW_FLAG = ['__VIEW_OFF__'].includes('__VIEW_ON__');   // 서버가 ?page
 const VIEW = VIEW_FLAG || /[?&]view=1(&|$)/.test(location.search);
 const VIEW_TABS = ['analysis', 'calc', 'plan', 'output'];
 const VIEW_ACTS = new Set(['close', 'cmp-clear', 'cmp-open', 'csv', 'print', 'export-analysis', 'view-refresh']);
+// 독립 편집 파일: tools/build-standalone.js가 결과·편성안을 <script id="embedded-state">에 넣어 만든 한 파일.
+// 서버·브라우저 저장소를 쓰지 않고, 'HTML에 저장'을 누르면 바뀐 내용을 이 HTML 파일 자체에 다시 써 넣는다.
+const SOLO_EL = document.getElementById('embedded-state');
+const SOLO = !!SOLO_EL && !VIEW;
+const SOLO_SRC = SOLO ? '<!DOCTYPE html>\n' + document.documentElement.outerHTML : '';   // 화면을 그리기 전 원본(저장할 때 틀로 씀)
+const SOLO_DATA = SOLO ? (() => { try { return JSON.parse(SOLO_EL.textContent) || {}; } catch { return {}; } })() : null;
+const SOLO_MEM = SOLO ? Object.assign({}, SOLO_DATA.store || {}) : null;
+let soloDirty = false, soloHandle = null, soloMsg = '';
 const DEPT26 = ['교무기획부', '교육과정부', '교육연구정보부'];          // 2026 부서(결과 분석용)
 const DEPTS = ['교무기획부', '교육과정부', '온라인공동교육과정부'];       // 2027 부서(편성용)
 const DCOL = ['var(--d1)', 'var(--d2)', 'var(--d3)'], DSOFT = ['var(--d1s)', 'var(--d2s)', 'var(--d3s)'];
@@ -1511,7 +1524,11 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const r2 = n => Math.round(n * 100) / 100;
 const fmt = (n, d = 2) => n == null || n === '' || isNaN(n) ? '-' : (+n).toFixed(d);
 // 보기 전용 화면은 이 브라우저의 관리자 작업 내용(편성안·설정·로그인)을 읽지도 쓰지도 않는다
-const store = VIEW ? {get(){ return null; }, set(){}, del(){}} : {
+const store = VIEW ? {get(){ return null; }, set(){}, del(){}} : SOLO ? {
+  get(k){ return k in SOLO_MEM ? JSON.parse(JSON.stringify(SOLO_MEM[k])) : null; },
+  set(k, v){ SOLO_MEM[k] = JSON.parse(JSON.stringify(v)); soloDirty = true; soloMark(); },
+  del(k){ delete SOLO_MEM[k]; }
+} : {
   get(k, s = localStorage){ try { return JSON.parse(s.getItem(k) || 'null'); } catch { return null; } },
   set(k, v, s = localStorage){ try { s.setItem(k, JSON.stringify(v)); } catch {} },
   del(k){ try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch {} }
@@ -2009,6 +2026,7 @@ function periodSvg(r){
    ========================================================= */
 function render(){
   if (VIEW) return renderView();
+  if (SOLO) return renderSolo();
   const loggedIn = !!(AUTH && AUTH.token);
   document.getElementById('src').textContent = R ? `결과: ${R.demo ? '예시 데이터' : R.file ? '파일' : '설문 서버'} · ${new Date(R.generatedAt).toLocaleString('ko-KR')} · 제출 ${R.summary.submissions}명` : '결과를 아직 불러오지 않았습니다';
   document.getElementById('who').innerHTML = loggedIn ? `${esc(AUTH.id)} 로그인 중 <button type="button" class="btn sm" data-act="refresh">결과 새로 고침</button> <button type="button" class="btn sm" data-act="logout">로그아웃</button>` : '';
@@ -2020,6 +2038,20 @@ function render(){
   window.scrollTo(0, y);
   if (slideDir){ mainEl.classList.remove('sl-l', 'sl-r'); void mainEl.offsetWidth; mainEl.classList.add(slideDir > 0 ? 'sl-r' : 'sl-l'); slideDir = 0; }
   renderLayer();
+}
+function renderSolo(){
+  if (!VIEW_TABS.includes(tab)) tab = 'plan';
+  const src = SOLO_DATA.source || {};
+  document.getElementById('src').innerHTML = `<span class="tag view-tag" style="background:#2a78d6">독립 편집 파일</span> ${R ? `결과 ${new Date(R.generatedAt).toLocaleString('ko-KR')} 기준 · 제출 ${R.summary.submissions}명` : '결과 없음'}${src.note ? ' · ' + esc(src.note) : ''}`;
+  document.getElementById('who').innerHTML = '<span class="small muted">저장: 오른쪽 아래 💾 버튼 또는 Ctrl+S</span>';
+  document.getElementById('tabs').innerHTML = TABS.filter(([k]) => VIEW_TABS.includes(k)).map(([k, l]) => `<button type="button" class="${k === tab ? 'on' : ''}" data-tab="${k}" ${!R ? 'disabled' : ''}>${l}</button>`).join('');
+  const mainEl = document.getElementById('main'), y = window.scrollY;
+  mainEl.innerHTML = !R ? '<div class="notice err">이 파일에 결과가 들어 있지 않습니다. tools/build-standalone.js로 다시 만들어 주세요.</div>'
+    : ({analysis:viewAnalysis, calc:viewCalc, plan:viewPlan, output:viewOutput})[tab]();
+  mainEl.querySelectorAll('.share-card').forEach(el => el.remove());
+  window.scrollTo(0, y);
+  if (slideDir){ mainEl.classList.remove('sl-l', 'sl-r'); void mainEl.offsetWidth; mainEl.classList.add(slideDir > 0 ? 'sl-r' : 'sl-l'); slideDir = 0; }
+  soloMark(); renderLayer();
 }
 function renderView(){
   viewHeader();
@@ -2716,7 +2748,7 @@ function viewPlan(){
       </div></div>`;
   }).join('');
 
-  return `<div class="notice info small no-view">사람 칸에는 교사 이름 대신 <b>업무명</b>(예: 일과, 강사, 평가)을 적습니다. 입력 내용과 저장한 안은 이 브라우저에만 저장되고, <b>공유</b>를 누를 때만 지금 편성안이 서버에 올라갑니다.</div>
+  return `<div class="notice info small no-view">사람 칸에는 교사 이름 대신 <b>업무명</b>(예: 일과, 강사, 평가)을 적습니다. ${SOLO ? '바꾼 내용은 위쪽 <b>💾 HTML에 저장</b>(Ctrl+S)을 누르면 이 HTML 파일 안에 저장됩니다. 저장하지 않고 닫으면 바뀐 내용은 사라집니다.' : '입력 내용과 저장한 안은 이 브라우저에만 저장되고, <b>공유</b>를 누를 때만 지금 편성안이 서버에 올라갑니다.'}</div>
     ${VIEW ? `<div class="notice info small">보기 전용 화면입니다. 업무를 누르면 설문 결과를 볼 수 있고, 💬가 붙은 업무는 마우스를 올리면 의견이 보입니다. <span class="tag xnew">새</span> = 2027에 새로 추가한 업무(설문 없음).</div>` : shareCard() + slotsCard() + extraCard()}
     <div class="plan-top">
       <div class="stat"><b style="color:${total === STAFF_TOTAL ? 'var(--ok)' : 'var(--err)'}">${total} / ${STAFF_TOTAL}명</b><span>부장 ${heads} + 부원 ${total - heads}</span></div>
@@ -2877,6 +2909,30 @@ function csv(){
   planItems().filter(it => !L[P.assign[it.key]]).forEach(it => lines.push([it.dept, '(미배정)', '', it.parent || it.name, it.parent ? it.name : '', '', it.pts == null ? '' : r2(it.pts), '', ...ex(it)]));
   download('2027_업무분장표(안).csv', '﻿' + lines.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n'), 'text/csv');
 }
+/* ---------- 독립 편집 파일: HTML 자체에 저장 ---------- */
+function soloMark(){
+  const el = document.getElementById('soloState'); if (!el) return;
+  el.textContent = soloDirty ? '● 저장 안 한 변경 있음' : (soloMsg || (SOLO_DATA.savedAt ? '마지막 저장 ' + new Date(SOLO_DATA.savedAt).toLocaleString('ko-KR') : '아직 저장 안 함'));
+  el.style.color = soloDirty ? 'var(--err)' : 'var(--muted)';
+}
+function soloHtml(){
+  SOLO_DATA.savedAt = new Date().toISOString();
+  const json = JSON.stringify({savedAt: SOLO_DATA.savedAt, source: SOLO_DATA.source || null, store: SOLO_MEM}).replace(/</g, '\\u003c');
+  return SOLO_SRC.replace(/(<script id="embedded-state" type="application\/json">)[\s\S]*?(<\/script>)/, (m, a, b) => a + json + b);
+}
+async function soloSave(){
+  const html = soloHtml(), name = (SOLO_DATA.fileName || '2027_업무분장_편집기') + '.html';
+  // 크롬·엣지: 처음 한 번 저장 위치를 고르면 같은 파일에 덮어쓴다(지금 연 HTML 파일을 고르면 그 파일에 저장)
+  if (window.showSaveFilePicker){
+    try {
+      if (!soloHandle) soloHandle = await window.showSaveFilePicker({suggestedName: name, types: [{description: 'HTML 파일', accept: {'text/html': ['.html']}}]});
+      const w = await soloHandle.createWritable(); await w.write(html); await w.close();
+      soloDirty = false; soloMsg = `저장함 ${new Date().toLocaleTimeString('ko-KR')} · ${soloHandle.name}`; return soloMark();
+    } catch (e) { if (e && e.name === 'AbortError') return; soloHandle = null; }
+  }
+  // 그 밖의 브라우저: 바뀐 내용이 들어간 새 HTML 파일을 내려받는다
+  download(name, html, 'text/html'); soloDirty = false; soloMsg = '새 HTML 파일로 내려받음 — 다음부터 그 파일을 여세요'; soloMark();
+}
 function download(name, text, type){
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], {type: type + ';charset=utf-8'}));
@@ -3004,6 +3060,7 @@ document.addEventListener('click', e => {
   if (VIEW && !VIEW_ACTS.has(a.dataset.act)) return;
   switch (a.dataset.act){
     case 'view-refresh': return loadView();
+    case 'solo-save': return soloSave();
     case 'share-plan': return sharePlan(false);
     case 'unshare-plan': return unsharePlan();
     case 'copy-link': { const el = document.getElementById('shareLink'); el.select(); try { navigator.clipboard.writeText(el.value).then(() => { a.textContent = '복사됨 ✓'; }, () => document.execCommand('copy')); } catch { document.execCommand('copy'); } a.textContent = '복사됨 ✓'; return; }
@@ -3117,7 +3174,17 @@ document.addEventListener('input', e => {
   if (e.target.dataset.note){ const v = e.target.value.trim().slice(0, 300); if (v) P.note[e.target.dataset.note] = v; else delete P.note[e.target.dataset.note]; savePlan(); }
 });
 
-if (VIEW){
+if (SOLO){
+  document.body.classList.add('solo'); document.title = '2027 업무분장 편집기';
+  // 저장 버튼은 화면 오른쪽 아래에 늘 떠 있게 둔다(화면을 다시 그려도 지워지지 않도록 main 밖에 붙임)
+  const fab = document.createElement('div'); fab.id = 'soloFab'; fab.className = 'no-print';
+  fab.innerHTML = '<span id="soloState" class="small"></span><button type="button" class="btn primary" data-act="solo-save" title="Ctrl+S">💾 HTML에 저장</button>';
+  document.body.appendChild(fab);
+  if (!VIEW_TABS.includes(tab)) tab = 'plan';
+  soloDirty = false; render();
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); soloSave(); } });
+  window.addEventListener('beforeunload', e => { if (soloDirty) { e.preventDefault(); e.returnValue = ''; } });
+} else if (VIEW){
   document.body.classList.add('view'); document.title = '2027 업무분장 결과 공유(보기 전용)'; tab = 'analysis';
   render(); loadView(); setInterval(loadView, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) loadView(); });
