@@ -1363,6 +1363,14 @@ table.ovt td.ovc small{color:var(--muted)}
 table.ovt .flag{display:inline-block;margin-top:3px;font-size:11px;font-weight:800;color:#9a3412}
 #tip{position:fixed;z-index:100;display:none;max-width:320px;background:#0f172a;color:#fff;font-size:12.5px;line-height:1.45;padding:7px 10px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none}
 [data-tip]{cursor:default}
+.slots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.slot{border:1px solid #e3e7ee;border-radius:12px;padding:12px;background:#fff;display:flex;flex-direction:column;gap:8px}
+.slot.empty{border-style:dashed;background:#fafbfc;justify-content:center;align-items:flex-start;min-height:120px}
+.slot.cur{border:2px solid var(--accent)}
+.slot .sh{display:flex;gap:8px;align-items:center}
+.slot .sh input{flex:1;font-weight:800;font-size:15px;padding:4px 8px}
+.slot table.sm td{padding:3px 4px;font-size:12.5px;border-bottom:1px solid #f1f4f8}
+@media (max-width:980px){ .slots{grid-template-columns:1fr} }
 /* ---- 주요/기타 버튼 색, 특징 카드, 화면 전환 슬라이드 ---- */
 .seg .kb{display:inline-flex;align-items:center}
 .kdot{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:8px}
@@ -1578,6 +1586,7 @@ const P = Object.assign({
 if (!P.custom) P.custom = {w: {person:3, dept:3, major:2, high:1, bundle:1, stay:1}, move: true, heads: false};
 ['peak', 'resp'].forEach(k => { if (P.custom.w[k] == null) P.custom.w[k] = 1; });
 if (P.peakThr == null) P.peakThr = 50;
+if (!Array.isArray(P.slots)) P.slots = [null, null, null];
 const savePlan = () => store.set(PLAN_KEY, P);
 
 /* =========================================================
@@ -1624,8 +1633,8 @@ const W_METHODS = [
   {k:'standard', name:'표준 가중(60·15·25)', note:'기본값 · 업무량 60%, 전문성 15%, 책임·민원 25%', main:true},
   {k:'committee', name:'위원회 가중(스윙)', note:'인사자문위원회가 스윙 가중법으로 정한 값 · 아래에서 입력', main:true},
 ];
-/** 기타 업무 곤란도 점수: 종합 곤란도를 업무량 자리에 두고 전문성 1점, 책임·민원 0점 */
-const otherScore = (c0, W) => c0 * W.c1 + 1 * W.c2;
+/** 기타 업무 곤란도 점수: 종합 곤란도를 업무량 자리에 두고 전문성·책임·민원은 0점(2026-12-02 결정) */
+const otherScore = (c0, W) => c0 * W.c1;
 const majorIndex = (v, W) => IDX.every(c => v.s[c.id] != null) ? IDX.reduce((a, c) => a + W[c.id] * v.s[c.id], 0) : null;
 /** 동점은 같은 순위(1, 1, 3 …). 값 비교는 반올림 전 원값으로 */
 function rankMap(list){
@@ -1686,13 +1695,13 @@ function engine(){
     }
     const st = itemStat(x.idx);
     // 점수와 부담 수준은 가중치 계산으로만: 주요 = Σ w × 항목 평균, 기타 = 종합 곤란도 평균
-    // 기타 업무: 민원·책임이 필요 없는 업무 → 종합 곤란도를 업무량 자리에, 전문성 1점, 책임·민원 0점으로 같은 가중치 적용(2026-12-02 결정)
+    // 기타 업무: 민원·전문성·책임이 필요 없는 업무 → 종합 곤란도 × 업무량 가중치만(2026-12-02 결정)
     const sc = u.major ? weighted(x.items, E.W) : x.items.c0?.mean != null ? otherScore(x.items.c0.mean, E.W) : null;
     const top = u.major ? weighted(x.items, E.W, 'top') : x.items.c0?.top ?? null;
     const low = u.major ? weighted(x.items, E.W, 'low') : x.items.c0?.low ?? null;
     Object.assign(x, {score: sc, mean: sc, n: u.major ? Math.min(...IDX.map(c => x.items[c.id]?.n ?? 0)) : (x.items.c0?.n ?? 0), nIdx: st.n, top, low, dist: st.dist, st: describe(x.idx)});
     x.sd = x.st.n > 1 ? x.st.sd : 0;
-    x.formula = u.major && sc != null ? IDX.map(c => `${c.name} ${fmt(x.items[c.id].mean)} × ${fmt(E.W[c.id] * 100, 1)}%`).join(' + ') + ` = ${fmt(sc)}` : sc != null ? `종합 곤란도 ${fmt(x.items.c0.mean)} × ${fmt(E.W.c1 * 100, 1)}% + 전문성 1점 × ${fmt(E.W.c2 * 100, 1)}% + 책임·민원 0점 = ${fmt(sc)}` : '';
+    x.formula = u.major && sc != null ? IDX.map(c => `${c.name} ${fmt(x.items[c.id].mean)} × ${fmt(E.W[c.id] * 100, 1)}%`).join(' + ') + ` = ${fmt(sc)}` : sc != null ? `종합 곤란도 ${fmt(x.items.c0.mean)} × ${fmt(E.W.c1 * 100, 1)}% (전문성·책임·민원 0점) = ${fmt(sc)}` : '';
     E.units[u.id] = x;
   });
   // 유형 안 순위(동점 같은 순위)
@@ -2012,7 +2021,7 @@ function viewAnalysis(){
   const split = sc.filter(x => x.r.sd >= 1).length, minN = sc.length ? Math.min(...sc.map(x => x.r.n)) : 0;
   const head = `${legacyNotice()}
     <div class="toolbar"><div class="seg big" role="tablist" aria-label="업무 유형">${KINDS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${kind === k}" class="kb kb-${k} ${kind === k ? 'on' : ''}" data-kind="${k}"><i class="kdot"></i>${l}</button>`).join('')}</div>
-      <span class="muted small">${kind === 'major' ? `곤란도 점수 = ${IDX.map(c => `${c.name} 평균 × ${Math.round(E.W[c.id] * 1000) / 10}%`).join(' + ')}` : `곤란도 점수 = 종합 곤란도 평균 × ${Math.round(E.W.c1 * 1000) / 10}% + 전문성 1점 × ${Math.round(E.W.c2 * 1000) / 10}% (책임·민원 0점)`}</span></div>
+      <span class="muted small">${kind === 'major' ? `곤란도 점수 = ${IDX.map(c => `${c.name} 평균 × ${Math.round(E.W[c.id] * 1000) / 10}%`).join(' + ')}` : `곤란도 점수 = 종합 곤란도 평균 × ${Math.round(E.W.c1 * 1000) / 10}% (전문성·책임·민원 0점)`}</span></div>
     <div class="kpis">
       <div class="kpi"><span class="kl">제출 인원</span><b>${R.summary.submissions}<small>명</small></b><span class="ks">가장 적은 유효 응답 ${minN}명</span></div>
       ${LEVELS.map(L => `<button type="button" class="kpi lv" style="--lb:${L.bar};--lbg:${L.bg};--lfg:${L.fg}" data-lvf="${L.k}" aria-pressed="${levelFilter === L.k}" ${levelFilter === L.k ? 'data-on="1"' : ''}>
@@ -2146,7 +2155,7 @@ function selfChecks(){
     ['세 점수가 같고 바쁜 시기 수만 다르면 곤란도 점수가 같음', Math.abs(wsc(A, STANDARD_W) - wsc(B, STANDARD_W)) < EPS],
     ['점수 = 세 요소 평균 × 가중치의 합(계산 예: 4·3·5 평균, 50·20·30%)', Math.abs(wsc([v(4, 3, 5)], cw) - (4 * .5 + 3 * .2 + 5 * .3)) < EPS],
     ['표준 가중치(60·15·25) 합이 1이고, 4·3·5점이면 4×0.60 + 3×0.15 + 5×0.25 = 4.10', Math.abs(STANDARD_W.c1 + STANDARD_W.c2 + STANDARD_W.c3 - 1) < EPS && Math.abs(wsc([v(4, 3, 5)], STANDARD_W) - 4.1) < EPS],
-    ['기타 업무: 종합 곤란도 4점이면 4 × 0.60 + 1 × 0.15 + 책임·민원 0 = 2.55', Math.abs(otherScore(4, STANDARD_W) - 2.55) < EPS],
+    ['기타 업무: 종합 곤란도 4점이면 4 × 0.60 = 2.40(전문성·책임·민원 0점)', Math.abs(otherScore(4, STANDARD_W) - 2.4) < EPS],
     ['위원회가 60·15·25 비율로 입력하면 표준 가중과 순위가 같음', ['a', 'b', 'c'].every(k => rkStd[k] === rkSame[k])],
     ['일부 항목이 빠지면 그 항목만 빼고 평균(항목별 유효 인원을 따로 셈)', Math.abs(wsc(part, STANDARD_W) - (11 / 3 * 0.60 + 4 * 0.15 + 4 * 0.25)) < EPS && itemStat([4, 5, 2]).n === 3 && itemStat([3, 5]).n === 2],
     ['동점은 같은 순위(1, 1, 3)', ties.x === 1 && ties.y === 1 && ties.z === 3],
@@ -2199,7 +2208,7 @@ function viewCalc(){
       <li><b>곤란도 점수</b> = <code>업무량 평균 × wV + 전문성 평균 × wE + 책임·민원 평균 × wR</code>. 각 평균은 그 항목에 답한 모든 값입니다. <b>대표값(중앙값)은 쓰지 않고 가중치 계산으로만</b> 점수를 냅니다. 결측은 0점으로 처리하지 않고, 한 항목이라도 응답이 없으면 '산출 불가'.</li>
       <li><b>부담 수준(색)</b> = 같은 가중치로 계산한 <b>4~5점 응답 비율</b>(세 요소의 4~5점 비율 × 가중치의 합): 70% 이상 매우 높음, 50% 이상 높음, 30% 이상 보통, 그 밖 낮음.</li>
       <li><b>바쁜 시기는 곤란도에 넣지 않습니다.</b> 시기별 선택 비율 = 그 시기를 고른 인원 ÷ 시기 문항 유효 응답 인원('몰리는 시기 없음' 포함, 무응답 제외). '없음'과 특정 시기를 함께 고른 응답은 불일치로 셉니다. 교사별 마감 중첩표에 씁니다.</li>
-      <li><b>기타 업무</b>는 민원·전문성·책임이 필요 없는 업무로 보고 <code>종합 곤란도 평균 × wV + 전문성 1점 × wE + 책임·민원 0점</code>(표준 가중이면 × 0.60 + 0.15)으로 계산합니다. 예: 종합 곤란도 4점 → 4 × 0.60 + 0.15 = 2.55. 기타 업무끼리만 비교하고, 주요 업무와 통합 서열을 만들지 않습니다.</li>
+      <li><b>기타 업무</b>는 민원·전문성·책임이 필요 없는 업무로 보고 <code>종합 곤란도 평균 × wV</code>(전문성·책임·민원 0점, 표준 가중이면 × 0.60)으로 계산합니다. 예: 종합 곤란도 4점 → 4 × 0.60 = 2.40. 기타 업무끼리만 비교하고, 주요 업무와 통합 서열을 만들지 않습니다.</li>
       <li><b>순위</b>는 같은 유형 안에서 매기고 동점은 같은 순위입니다. 반올림은 화면 표시에만 씁니다. 예전 3.5·2.75 등급 경계는 쓰지 않고, 같은 유형 안 위치(상위·중위·하위 ⅓)와 응답 분포(4~5점 과반 등)로 표시합니다.</li>
     </ol></div>
   ${basisCard()}
@@ -2244,7 +2253,7 @@ function exportAnalysis(){
     ['자료', R.demo ? '예시 데이터' : R.file ? '결과 파일' : '응답 서버'],
     ['산식(주요 업무)', `곤란도 점수 = ${IDX.map(c => `${fmt(E.W[c.id], 4)}×${c.name} 평균`).join(' + ')} · 부담 수준 = 같은 가중치 × 항목별 4~5점 비율`],
     ['가중치', `${(W_METHODS.find(m => m.k === E.wMode) || {}).name}${E.wMode === 'committee' && cw ? ` · 위원 ${cw.n}명 · 채택일 ${S.committee.date || '미기록'}` : ''}`],
-    ['기타 업무', `곤란도 점수 = 종합 곤란도 평균 × ${fmt(E.W.c1, 4)} + 전문성 1점 × ${fmt(E.W.c2, 4)} + 책임·민원 0점 · 기타 업무끼리만 비교`],
+    ['기타 업무', `곤란도 점수 = 종합 곤란도 평균 × ${fmt(E.W.c1, 4)}(전문성·책임·민원 0점) · 기타 업무끼리만 비교`],
     ['시기', '곤란도에 넣지 않음 · 선택 비율 = 선택 인원 ÷ 시기 문항 유효 응답'],
     []
   ];
@@ -2330,7 +2339,7 @@ function bonusOf(uid){
   const b = P.bonus[uid] || {};
   return Math.min(BONUS.reduce((a, x) => a + (b[x.k] ? (+P.bonusPts[x.k] || 0) : 0), 0), +P.bonusCap || 0);
 }
-/** 배정 점수 = 곤란도 점수(주요: 세 요소 가중 합, 기타: 종합 곤란도 × 업무량 가중치 + 전문성 1점 × 전문성 가중치) + 가산점 */
+/** 배정 점수 = 곤란도 점수(주요: 세 요소 가중 합, 기타: 종합 곤란도 × 업무량 가중치) + 가산점 */
 const unitPoints = uid => { const r = resultOf(uid); if (!r || r.score == null) return null;
   return r.score + bonusOf(uid); };
 function unitDept(u){ return FIXED[u.id] || P.deptOf['U:' + u.id] || DEFAULT_DEPT[u.group] || DEPTS[0]; }
@@ -2557,7 +2566,7 @@ function viewPlan(){
         ${ppl.map(t => { const l = L[t.id], dev = st.avg ? (l.total - st.avg) / st.avg : 0;
           const c = Math.abs(dev) <= 0.1 ? 'var(--ok)' : dev > 0 ? 'var(--hi)' : 'var(--mid)';
           return `<div class="person ${t.head ? 'head' : ''}" data-drop="${t.id}">
-            <div class="ph">${t.head ? '<span class="tag major">부장</span>' : ''}<input type="text" data-sname="${t.id}" value="${esc(t.name)}" placeholder="${esc(staffName(Object.assign({}, t, {name:''})))} (이름)" aria-label="이름">
+            <div class="ph">${t.head ? '<span class="tag major">부장</span>' : ''}<input type="text" data-sname="${t.id}" value="${esc(t.name)}" placeholder="${esc(staffName(Object.assign({}, t, {name:''})))} · 업무명(예: 일과)" aria-label="업무명">
               <input type="number" min="0" max="30" data-shours="${t.id}" value="${t.hours || ''}" placeholder="시수" title="주당 수업 시수(시수 보정용)" aria-label="수업 시수"></div>
             <div class="row small"><span>부담 <b>${fmt(l.total, 1)}</b></span><span class="muted">주요 ${fmt(l.major, 1).replace(/\.0$/, '')}개</span>${l.high ? `<span class="ico" title="고강도 업무 수">🔥×${l.high}</span>` : ''}${l.adj ? `<span class="muted">시수 보정 ${l.adj > 0 ? '+' : ''}${fmt(l.adj, 1)}</span>` : ''}</div>
             <div class="load" title="초록 띠 = 부원 평균 ±10%"><span class="band" style="left:${st.avg * .9 / maxT * 100}%;width:${st.avg * .2 / maxT * 100}%"></span><i style="width:${Math.max(0, l.total) / maxT * 100}%;background:${c}"></i><b style="left:${st.avg / maxT * 100}%"></b></div>
@@ -2565,7 +2574,8 @@ function viewPlan(){
       </div></div>`;
   }).join('');
 
-  return `<div class="notice warn small">교사 이름은 이 브라우저에만 저장되고 서버로 보내지 않습니다. 공용 PC라면 작업 후 <b>편성안 파일로 저장</b>하고 브라우저 기록을 지우세요.</div>
+  return `<div class="notice info small">사람 칸에는 교사 이름 대신 <b>업무명</b>(예: 일과, 강사, 평가)을 적습니다. 입력 내용과 저장한 안은 이 브라우저에만 저장되고 서버로 보내지 않습니다.</div>
+    ${slotsCard()}
     <div class="plan-top">
       <div class="stat"><b style="color:${total === STAFF_TOTAL ? 'var(--ok)' : 'var(--err)'}">${total} / ${STAFF_TOTAL}명</b><span>부장 ${heads} + 부원 ${total - heads}</span></div>
       <div class="stat"><b>${assigned} / ${items.length}</b><span>배정한 업무(부장 고유 업무 포함)</span></div>
@@ -2596,6 +2606,30 @@ function overlapCard(L){
   return `<div class="card"><div class="card-h"><h2>교사별 마감 중첩표</h2><label class="small">기준: 응답자 <input type="number" min="10" max="100" step="5" data-p="peakThr" value="${esc(P.peakThr)}" style="width:62px">% 이상이 고른 시기</label></div>
     <div class="tbl-wrap"><table class="ovt"><thead><tr><th>담당</th>${PERIODS.map(p => `<th>${esc(p)}${SEM.includes(p) ? '' : '<br><small>방학</small>'}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
     <div class="lg"><span><i style="background:#fde7c6"></i>2개 겹침</span><span><i style="background:#fbd0cb"></i>3개 이상 겹침</span><span class="muted">· 업무명 옆 % = 그 시기를 고른 응답자 비율 · 시기는 곤란도 점수에 넣지 않습니다 · 실제 마감일은 학사일정으로 확인</span></div></div>`;
+}
+/* ---------- 편성안 3개 저장(이 브라우저에만) ---------- */
+const SLOT_KEYS = ['staff', 'assign', 'manual', 'deptOf', 'split', 'bonus', 'evalShare', 'evalMode', 'evalCommon', 'hoursCoef'];
+function slotSnapshot(){
+  const items = planItems(), L = computeLoads(), st = loadStats(L);
+  return {savedAt: new Date().toISOString(), data: JSON.parse(JSON.stringify(Object.fromEntries(SLOT_KEYS.map(k => [k, P[k]])))),
+    m: {range: st.range, deptGap: st.deptGap, majMin: st.majMin, majMax: st.majMax, maxHigh: st.maxHigh, maxPeak: st.maxPeak, overlap: st.overlap,
+      un: items.filter(it => !L[P.assign[it.key]]).length, total: items.length}};
+}
+function slotsCard(){
+  if (!Array.isArray(P.slots)) P.slots = [null, null, null];
+  return `<div class="card no-print"><div class="card-h"><h2>편성안 저장 (3개)</h2><span class="muted small">지금 화면의 배정을 안 1~3에 저장해 두고, 불러와서 비교할 수 있습니다.</span></div>
+    <div class="slots">${[0, 1, 2].map(i => { const s = P.slots[i], nm = (s && s.name) || `안 ${i + 1}`;
+      if (!s) return `<div class="slot empty"><div class="sh"><b>안 ${i + 1}</b><span class="muted small">비어 있음</span></div><button type="button" class="btn primary sm" data-slot-save="${i}">지금 배정을 안 ${i + 1}에 저장</button></div>`;
+      const m = s.m || {};
+      return `<div class="slot ${P.curSlot === i ? 'cur' : ''}"><div class="sh"><input type="text" data-slotname="${i}" value="${esc(nm)}" aria-label="안 이름" maxlength="20">${P.curSlot === i ? '<span class="tag major">지금 화면</span>' : ''}</div>
+        <div class="small muted">${new Date(s.savedAt).toLocaleString('ko-KR')} 저장</div>
+        <table class="sm"><tbody>
+          <tr><td>부원 격차</td><td class="num"><b>${fmt(m.range, 2)}</b></td><td>부서 간 격차</td><td class="num"><b>${fmt(m.deptGap, 2)}</b></td></tr>
+          <tr><td>주요 업무 수</td><td class="num">${fmt(m.majMin, 1).replace(/\.0$/, '')}~${fmt(m.majMax, 1).replace(/\.0$/, '')}</td><td>최다 🔥</td><td class="num">${m.maxHigh ?? '-'}</td></tr>
+          <tr><td>동시 마감</td><td class="num">${m.maxPeak ?? '-'} / ${m.overlap ?? '-'}</td><td>미배정</td><td class="num">${m.un ?? '-'} / ${m.total ?? '-'}</td></tr>
+        </tbody></table>
+        <div class="row"><button type="button" class="btn sm primary" data-slot-load="${i}">불러오기</button><button type="button" class="btn sm" data-slot-save="${i}">덮어쓰기</button><button type="button" class="btn sm danger" data-slot-del="${i}">지우기</button></div></div>`; }).join('')}</div>
+    <p class="muted small">불러오면 지금 화면의 배정이 저장한 안으로 바뀝니다. 지금 배정을 남기려면 먼저 빈 칸에 저장하세요. 저장한 안은 '편성안 파일로 저장'에도 함께 들어갑니다.</p></div>`;
 }
 function customPanel(){
   const c = P.custom;
@@ -2634,7 +2668,7 @@ function settingsCard(){
       <label>방식 <select data-ps="evalMode"><option value="shared" ${P.evalMode !== 'simple' ? 'selected' : ''}>공통 부분 반영(권장)</option><option value="simple" ${P.evalMode === 'simple' ? 'selected' : ''}>영역 비율로만 나눔</option></select></label>
       ${P.evalMode !== 'simple' ? `<label>공통 부분 비율 <input type="number" min="0" max="100" step="5" data-p="evalCommon" value="${esc(P.evalCommon ?? '')}" placeholder="${Math.round(evalCommon() * 100)}" style="width:64px">% <span class="muted">(비우면 응답 자료로 자동 ${Math.round(evalCommon() * 100)}%)</span></label>` : ''}</div>
     <p class="muted small" style="margin:4px 0 0">나머지 비율은 온라인공동교육과정 영역입니다. '공통 부분 반영'은 영역을 나눠도 줄지 않는 부분(규정·NEIS 전문성, 같은 평가 시기, 책임의 절반)을 두 영역이 모두 갖는다고 봅니다. 영역 몫 = 공통 비율 + (1 − 공통 비율) × 영역 비율이고, 두 영역의 합은 원래 점수보다 커집니다(일이 둘로 나뉘며 생기는 중복). 지금: 교육과정 영역 ${fmt(evalPart((+P.evalShare || 0) / 100) * 100, 0)}%, 온라인 영역 ${fmt(evalPart(1 - (+P.evalShare || 0) / 100) * 100, 0)}% (원래 점수 대비).</p>
-    <p class="muted small" style="margin:8px 0 0">기타 업무 배정 점수 = 곤란도 점수(종합 곤란도 × 업무량 가중치 + 전문성 1점 × 전문성 가중치, 책임·민원 0점).</p>
+    <p class="muted small" style="margin:8px 0 0">기타 업무 배정 점수 = 곤란도 점수(종합 곤란도 × 업무량 가중치, 전문성·책임·민원 0점).</p>
     <div class="row small" style="margin-top:8px"><label>수업 시수 보정 계수 <input type="number" step="0.05" min="0" data-p="hoursCoef" value="${esc(P.hoursCoef)}"></label>
       <span class="muted">시수 보정 = 계수 × (평균 시수 − 본인 시수). 0이면 쓰지 않습니다.</span></div>
     <div class="row small" style="margin-top:8px">${BONUS.map(x => `<label>${x.name} +<input type="number" step="0.05" min="0" data-bp="${x.k}" value="${esc(P.bonusPts[x.k])}"></label>`).join('')}
@@ -2667,7 +2701,7 @@ function viewOutput(){
   const blocks = DEPTS.map((d, i) => {
     const ts = P.staff.filter(t => t.dept === d).sort((a, b) => b.head - a.head);
     if (!ts.length) return '';
-    return `<div class="out-dept" style="--c:${DCOL[i]}"><h3>${esc(d)}</h3><table><thead><tr><th style="width:130px">담당</th><th>업무</th><th>업무 내용</th><th class="num">점수</th></tr></thead><tbody>
+    return `<div class="out-dept" style="--c:${DCOL[i]}"><h3>${esc(d)}</h3><table><thead><tr><th style="width:130px">업무명</th><th>업무</th><th>업무 내용</th><th class="num">점수</th></tr></thead><tbody>
       ${ts.map(t => { const l = L[t.id], its = l.items;
         const rows = its;
         if (!rows.length) return `<tr><td><b>${esc(staffName(t))}</b></td><td colspan="3" class="muted">배정된 업무 없음</td></tr>`;
@@ -2798,6 +2832,9 @@ document.addEventListener('click', e => {
     planItems().forEach(it => { if (it.fixed) return; const t = P.staff.find(x => x.id === p.assign[it.key]); if (t) P.deptOf[it.key] = t.dept; });
     Object.keys(P.manual).forEach(k => { if (!P.assign[k]) delete P.manual[k]; }); PLANS = null; planPreview = null; savePlan(); return render();
   }
+  const ss = tEl.closest('[data-slot-save]'); if (ss){ const i = +ss.dataset.slotSave; if (P.slots[i] && !confirm(`${P.slots[i].name || '안 ' + (i + 1)}을(를) 지금 배정으로 덮어쓸까요?`)) return; const old = P.slots[i]; P.slots[i] = Object.assign(slotSnapshot(), {name: old && old.name || ''}); P.curSlot = i; savePlan(); return render(); }
+  const sl = tEl.closest('[data-slot-load]'); if (sl){ const i = +sl.dataset.slotLoad, sv = P.slots[i]; if (!sv) return; if (!confirm(`${sv.name || '안 ' + (i + 1)}을(를) 불러올까요? 지금 화면의 배정은 바뀝니다.`)) return; Object.assign(P, JSON.parse(JSON.stringify(sv.data))); P.curSlot = i; PLANS = null; savePlan(); return render(); }
+  const sd = tEl.closest('[data-slot-del]'); if (sd){ const i = +sd.dataset.slotDel; if (!confirm('저장한 이 안을 지울까요?')) return; P.slots[i] = null; if (P.curSlot === i) P.curSlot = null; savePlan(); return render(); }
   const pv = tEl.closest('[data-preview]'); if (pv){ planPreview = planPreview === +pv.dataset.preview ? null : +pv.dataset.preview; return render(); }
   const a = tEl.closest('[data-act]'); if (!a) return;
   switch (a.dataset.act){
@@ -2841,6 +2878,7 @@ document.addEventListener('change', e => {
   if (d.cmd){ S.committee[d.cmd] = el.value.trim().slice(0, 20); saveCalc(); return render(); }
   if (d.cw){ P.custom.w[d.cw] = +el.value; savePlan(); if (PLANS) PLANS.forEach(p => p.mine = objective(p.terms, P.custom.w)); return render(); }
   if (d.cb){ P.custom[d.cb] = el.checked; savePlan(); return render(); }
+  if (d.slotname != null && d.slotname !== ''){ const sv = P.slots[+d.slotname]; if (sv) sv.name = el.value.trim().slice(0, 20); savePlan(); return render(); }
   if (d.cmp){ if (el.checked) { if (cmp.size < 3) cmp.add(d.cmp); } else cmp.delete(d.cmp); return render(); }
   if (d.ui){ kind = el.value; return render(); }
   if (d.sname){ P.staff.find(t => t.id === d.sname).name = el.value.trim().slice(0, 20); savePlan(); return render(); }
